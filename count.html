@@ -107,6 +107,11 @@ h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu
 .sheet{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center}
 .sheet.open{display:flex}
 .sheet.top2{z-index:30}
+#askSheet{z-index:32}
+#askBtns .btn small{display:block;font-size:12px;font-weight:500;opacity:.8;overflow-wrap:anywhere}
+/* c3: stays on screen while something could not be saved on this phone */
+#saveWarn{position:relative;z-index:25;display:none;margin:10px 14px 0;padding:10px 12px;border-radius:12px;background:#b3261e;color:#fff;font-size:13px;font-weight:700;white-space:pre-line}
+#saveWarn.show{display:block}
 .sheet .box{background:var(--bg);width:100%;max-width:560px;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;
   padding:14px 14px calc(16px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .sheet .hd{display:flex;align-items:center;gap:10px;margin-bottom:10px}
@@ -115,6 +120,10 @@ h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu
 .sheet p{font-size:13.5px;color:var(--mut);margin:6px 0 2px;white-space:pre-line}
 #reader{width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:220px}
 #reader video{width:100% !important}
+#camWrap{position:relative}
+#camHit{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;pointer-events:none;
+  background:rgba(16,150,96,.55);color:#fff;font-size:26px;font-weight:900;letter-spacing:.06em}
+#camHit.bad{background:rgba(190,40,40,.6)} #camHit.show{display:flex}
 .field{width:100%;height:56px;border-radius:13px;border:1px solid var(--line);background:var(--card);padding:0 14px;
   font-size:24px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums}
 .search{width:100%;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 12px;margin-bottom:10px}
@@ -128,13 +137,14 @@ h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu
   <button id="btnMenu" data-act="menu">Menu</button>
 </div>
 
+<div id="saveWarn"></div>
 <div id="view"></div>
 <div class="foot" id="foot" style="display:none"><div class="in" id="footIn"></div></div>
 
 <!-- camera -->
 <div class="sheet" id="camSheet"><div class="box">
   <div class="hd"><b id="camTitle">Camera</b><button data-act="camdone">Done</button></div>
-  <div id="reader"></div>
+  <div id="camWrap"><div id="reader"></div><div id="camHit"></div></div>
   <div class="fb" id="camFb"><div class="t"><b>Ready</b><span>Point at a label or a barcode</span></div></div>
 </div></div>
 
@@ -174,7 +184,7 @@ h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu
           loaded here and scanpwa_learned_bins when a new bin label is confirmed.
    No product data and no bin names live in this file. It is published.
    ========================================================================== */
-const COUNT_VERSION = "c1";
+const COUNT_VERSION = "c3";
 const KEY = "scancount_v1";
 const $ = id => document.getElementById(id);
 const up = s => String(s == null ? "" : s).toUpperCase();
@@ -195,6 +205,7 @@ const looksLikeBin = c => /[A-Za-z]/.test(c||"") && !isFnsku(c);
 /* ---------------- shared data ---------------- */
 let CAT = [], CAT_AT = null;
 let BY_REF = new Map(), BY_UPC = new Map(), BY_ASIN = new Map(), FNSKU = {};
+let ROWS_BY = new Map();           // c3: identifier -> every catalog row that carries it
 let BINSET = new Map();            // lower-case name -> name as printed
 let EXP = new Map();               // bin (lower) -> Map(item key -> ledger qty)
 let WHERE = new Map();             // item key -> [{b, q}]
@@ -205,13 +216,21 @@ let STOCK_AT = null, STOCK_N = 0, STOCK_DERIVED = false;
    ASIN, taken from the FIRST catalog row that matches. Excel's import and
    phone_files.py both resolve that way, so counted and ledger numbers meet on
    the same key even when several catalog rows share one barcode. */
+/* c2, same function as in Scan & Go: one barcode is written several ways: 12 digits (UPC-A), 13 with a zero in
+   front (EAN-13), or with its leading zeros lost in Excel. All of them are one code. */
+function codeForms(code){
+  const c = String(code==null?'':code).trim().toUpperCase();
+  if(!/^\d{8,14}$/.test(c)) return [c];
+  const z = c.replace(/^0+/, '');
+  if(z.length<8) return [c];      /* a 7-digit set number is not a barcode */
+  return [...new Set([z.padStart(12,'0'), z.padStart(13,'0'), z.padStart(14,'0'), z, c])];
+}
 const keyOf = p => p.r || p.u || p.a || "";
 function resolve(code){
   const c = String(code || "").trim(); if(!c) return null;
   const U = up(c);
-  let p = BY_REF.get(U) || BY_UPC.get(U) || BY_ASIN.get(U);
-  if(!p && /^\d{13}$/.test(c) && c[0] === "0") p = BY_UPC.get(c.slice(1));
-  if(!p && /^\d{12}$/.test(c)) p = BY_UPC.get("0" + c);
+  let p = null;
+  for(const f of codeForms(c)){ p = BY_REF.get(f) || BY_UPC.get(f) || BY_ASIN.get(f); if(p) break; }
   if(!p && FNSKU[U]) p = BY_ASIN.get(up(FNSKU[U]));
   if(!p && INFO.has(c)){ const i = INFO.get(c); p = {n:"(in the ledger, not in the catalog) " + c, r:i.r, u:i.u, a:i.a}; }
   return p || null;
@@ -228,9 +247,10 @@ function loadShared(){
   CAT_AT = (c && c.loadedAt) || null;
   let extra = readJSON("scanpwa_local_additions", []); if(!Array.isArray(extra)) extra = [];
   FNSKU = readJSON("scanpwa_fnsku_map", {}) || {};
-  BY_REF = new Map(); BY_UPC = new Map(); BY_ASIN = new Map();
+  BY_REF = new Map(); BY_UPC = new Map(); BY_ASIN = new Map(); ROWS_BY = new Map();
   for(const p of CAT.concat(extra)){
     if(!p) continue;
+    for(const k of new Set([p.r, p.u, p.a].filter(Boolean).map(up))){ if(!ROWS_BY.has(k)) ROWS_BY.set(k, []); ROWS_BY.get(k).push(p); }
     if(p.r && !BY_REF.has(up(p.r))) BY_REF.set(up(p.r), p);
     if(p.u && !BY_UPC.has(up(p.u))) BY_UPC.set(up(p.u), p);
     if(p.a && !BY_ASIN.has(up(p.a))) BY_ASIN.set(up(p.a), p);
@@ -269,7 +289,7 @@ function loadStock(){
     WHERE.get(k).push({b:bin, q:q});
     if(!INFO.has(k)){
       INFO.set(k, {r:ref, u:upc, a:asin});
-      if(upc){ const U = up(upc); if(!UPCKEYS.has(U)) UPCKEYS.set(U, []); UPCKEYS.get(U).push(k); }
+      if(upc){ const U = barKey(upc); if(!UPCKEYS.has(U)) UPCKEYS.set(U, []); UPCKEYS.get(U).push(k); }
     }
     STOCK_N++;
   }
@@ -280,16 +300,17 @@ function loadStock(){
    one name and "not expected" under the other (4 lines on real data). Only done
    when exactly one row fits, and it never shows the ledger quantity. */
 let UPCKEYS = new Map();           // barcode -> ledger item keys that carry it
+const barKey = c => codeForms(c)[0];   // one name for all written forms of a barcode
 function ledgerKeyInBin(binLower, p, code){
   const k = keyOf(p), m = EXP.get(binLower);
   if(!m || m.has(k)) return k;
-  const cands = new Set((UPCKEYS.get(up(p.u)) || []).concat(UPCKEYS.get(up(code)) || []));
+  const cands = new Set((UPCKEYS.get(barKey(p.u)) || []).concat(UPCKEYS.get(barKey(code)) || []));
   const here = [...cands].filter(x => x !== k && m.has(x));
   return here.length === 1 ? here[0] : k;
 }
 function sameBarcodeKeys(k){
   const i = INFO.get(k), p = BY_REF.get(up(k)) || BY_UPC.get(up(k)) || BY_ASIN.get(up(k));
-  const U = up((i && i.u) || (p && p.u) || "");
+  const U = barKey((i && i.u) || (p && p.u) || "");
   return U ? [...new Set([k].concat(UPCKEYS.get(U) || []))] : [k];
 }
 
@@ -331,14 +352,30 @@ function parseStockCSV(text){
   return {idx, n, rows};
 }
 
+/* ---------------- saving ----------------
+   c3: a red bar says what was not saved and what to do, and stays until that same
+   thing is saved again. Before this the next good scan wiped the message. */
+const SAVE_FAILED = new Map();
+function store(key, value, what, todo){
+  let ok = true;
+  try{ localStorage.setItem(key, value); SAVE_FAILED.delete(key); }
+  catch(e){ ok = false; if(!SAVE_FAILED.has(key)) beep("bad"); SAVE_FAILED.set(key, "NOT saved on this phone: " + what + ". " + todo); }
+  const el = $("saveWarn");
+  el.textContent = [...SAVE_FAILED.values()].join("\n"); el.className = SAVE_FAILED.size ? "show" : "";
+  return ok;
+}
+
 /* ---------------- count state ---------------- */
 let S = readJSON(KEY, null);
 if(!S || typeof S !== "object" || !S.bins) S = {v:1, session:null, bins:{}, cur:null};
 let view = "home", pendingNext = null, lastLineKey = null, expandMatches = false;
 function save(){
-  try{ localStorage.setItem(KEY, JSON.stringify(S)); }
-  catch(e){ fb("bad", "Could not save on this phone", "The phone is out of space for this page. Export the count now."); }
+  return store(KEY, JSON.stringify(S), "the count", "Export the count now (Menu, Export) and do not close this page");
 }
+/* c3: a bin finished while no ledger stock was loaded has nothing to be compared with.
+   Its expected number is UNKNOWN, which is not the same as 0. */
+function hasBase(b){ return !!b.baseline || Object.keys(b.exp || {}).length > 0; }
+function noBase(){ return Object.values(S.bins).filter(b => b.status === "done" && !hasBase(b)); }
 function binRec(name){
   const k = name.toLowerCase();
   if(!S.bins[k]){
@@ -370,10 +407,19 @@ function diffOf(b){
 }
 
 /* ---------------- feedback ---------------- */
-let actx = null;
-function beep(kind){
+let actx = null, soundOn = true;
+try{ soundOn = localStorage.getItem("scanpwa_sound") !== "off"; }catch(e){}   // shared with Scan & Go
+function wakeSound(){
   try{
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if(actx.state && actx.state !== "running" && actx.resume){ const p = actx.resume(); if(p && p.catch) p.catch(() => {}); }
+  }catch(e){}
+}
+/* a phone only lets a page make sound after a touch */
+for(const ev of ["touchend", "click"]) document.addEventListener(ev, () => { if(soundOn) wakeSound(); }, true);
+function beep(kind){
+  if(soundOn) try{
+    wakeSound();
     const o = actx.createOscillator(), g = actx.createGain();
     o.frequency.value = kind === "ok" ? 1040 : 240; g.gain.value = 0.08;
     o.connect(g); g.connect(actx.destination); o.start();
@@ -394,6 +440,7 @@ function qtyHTML(l){
          '<button data-act="inc" data-k="' + esc(l.k) + '" aria-label="one more">+</button></div>';
 }
 function fb(kind, title, sub, line){
+  if(kind === "ok" && SAVE_FAILED.has(KEY)){ kind = "warn"; sub = "Counted, but NOT saved on this phone. " + (sub || ""); }
   for(const id of ["fbBox", "camFb"]){
     const el = $(id); if(!el) continue;
     el.className = "fb " + (kind || ""); el.innerHTML = fbHTML(kind, title, sub, line);
@@ -401,49 +448,114 @@ function fb(kind, title, sub, line){
   if(kind) beep(kind === "ok" ? "ok" : "bad");
 }
 
-/* ---------------- questions ---------------- */
+/* ---------------- questions ----------------
+   c3: answered by a tap only. While a question is open no key reaches a button, so the
+   Enter of a Bluetooth scanner cannot answer it, and a tap in the first moment does not
+   count (it was meant for what was on screen before). */
+const ASK_GUARD_MS = 350;
+let askAt = 0, askKeys = "", askKeyAt = 0, askRefused = [], askText = "";
+function askOpen(){ return $("askSheet").classList.contains("open"); }
 function ask(title, body, buttons){
-  $("askTitle").textContent = title; $("askBody").textContent = body || "";
+  KEYS = []; askKeys = ""; askRefused = [];
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  $("askTitle").textContent = title; $("askBody").textContent = askText = body || "";
   const box = $("askBtns"); box.innerHTML = "";
   buttons.forEach(b => {
     const el = document.createElement("button");
     el.className = "btn" + (b.kind ? " " + b.kind : ""); el.textContent = b.label;
-    el.onclick = () => { $("askSheet").classList.remove("open"); if(b.fn) b.fn(); };
+    if(b.sub){ const s = document.createElement("small"); s.textContent = b.sub; el.appendChild(s); }
+    el.onclick = () => {
+      if(!askOpen() || Date.now() - askAt < ASK_GUARD_MS) return;
+      $("askSheet").classList.remove("open");
+      /* the item may still be in front of the camera: do not count it a second time */
+      const now = Date.now(); for(const k of [...camSeen.keys()]) camSeen.set(k, now);
+      if(b.fn) b.fn();
+    };
     box.appendChild(el);
   });
+  askAt = Date.now();
   $("askSheet").classList.add("open");
 }
+function tell(title, body){ ask(title, body, [{label:"OK", kind:"primary"}]); }
+/* true = the key belongs to an open question and must go nowhere else */
+function askKey(e){
+  if(!askOpen()) return false;
+  if((e.ctrlKey || e.metaKey) && e.key !== "Enter" && e.key !== " ") return true;   // reload and the like
+  e.preventDefault(); e.stopPropagation();
+  if(e.type !== "keydown" || !e.key) return true;
+  const now = Date.now();
+  if(now - askKeyAt > 1000) askKeys = "";
+  askKeyAt = now;
+  if(e.key === "Enter"){ const c = askKeys.trim(); askKeys = ""; if(c.length >= 2) handleScan(c); }
+  else if(e.key.length === 1) askKeys += e.key;
+  return true;
+}
+document.addEventListener("keyup", askKey, true);      // a space presses a button on key UP
+document.addEventListener("keypress", askKey, true);
 
 /* ---------------- scanning ---------------- */
 function handleScan(raw){
   const code = String(raw || "").trim(); if(!code) return;
-  if(document.querySelector("#askSheet.open, #qtySheet.open")) return;   // answer the open question first
+  if(document.querySelector("#askSheet.open")){   /* never drop a scan without saying so */
+    askRefused.push(code);
+    $("askBody").textContent = askText + "\n\nNOT COUNTED: " + askRefused.join(", ") + ". Answer this question first, then scan again.";
+    fb("bad", "Not counted: answer the question first", code);
+    return false;
+  }
+  $("qtySheet").classList.remove("open");
   const low = code.toLowerCase();
   if(BINSET.has(low)){ onBin(BINSET.get(low)); return; }
   const p = resolve(code);
   if(view !== "bin" || !cur()){
-    if(p){ fb("warn", "Scan a bin label first", p.n); return; }
-    if(looksLikeBin(code)){ askNewBin(code); return; }
-    fb("warn", "Scan a bin label first", "That code is not a bin on this phone: " + code);
-    return;
+    if(p){ fb("bad", "Scan a bin label first", p.n); return false; }
+    if(looksLikeBin(code)){ askNewBin(code); return false; }
+    fb("bad", "Scan a bin label first", "That code is not a bin on this phone: " + code);
+    return false;
   }
-  if(p){ addCount(p, code); return; }
+  if(p) return chooseItem(code, p);
   if(isFnsku(code)){
     ask("FBA label not linked yet", code + "\n\nThis label is not linked to a product on this phone. Scan the product's own barcode instead, or record it as unknown.",
         [{label:"Record as unknown in this bin", fn:() => addUnknown(code)}, {label:"Skip this scan", kind:"primary"}]);
-    beep("bad"); return;
+    beep("bad"); return false;
   }
-  if(looksLikeBin(code)){ askNewBin(code); return; }
+  if(looksLikeBin(code)){ askNewBin(code); return false; }
   ask("Not in the catalog", code + "\n\nRecord it as an unknown item in this bin? It will be listed in the export so it can be looked up later.",
       [{label:"Record as unknown", kind:"primary", fn:() => addUnknown(code)}, {label:"Skip this scan"}]);
   beep("bad");
+  return false;
+}
+/* c3: ONE BARCODE, SEVERAL ITEMS. Ask which one it is. The list holds only items the
+   workbook can tell apart. It never shows ledger numbers: this is a blind count.
+   "Not sure" is the old rule: the item the ledger holds in this bin, else the first row. */
+let LAST_PICK = new Map();             // barcode -> item key picked last time
+function itemsFor(code){
+  const forms = codeForms(code), out = [];
+  if(isFnsku(code) && FNSKU[up(code)]) forms.push(up(FNSKU[up(code)]));
+  for(const f of forms) for(const p of ROWS_BY.get(f) || []){
+    const k = up(keyOf(p));
+    if(!out.includes(p) && (BY_REF.get(k) || BY_UPC.get(k) || BY_ASIN.get(k)) === p) out.push(p);
+  }
+  return out;
+}
+function chooseItem(code, first){
+  const list = itemsFor(code);
+  if(list.length < 2){ addCount(first, code); return; }
+  const id = barKey(code), last = LAST_PICK.get(id);
+  ask("Which item is it?", "Barcode " + code + " belongs to " + list.length + " items. Not counted yet: tap the one in your hand.",
+    list.map(p => ({label:p.n || "(no name)",
+        sub:[p.r && "Ref " + p.r, p.a && "ASIN " + p.a, keyOf(p) === last && "picked last time"].filter(Boolean).join(" \u00b7 "),
+        fn:() => { LAST_PICK.set(id, keyOf(p)); addCount(p, code, true); }}))
+      .concat([{label:"Not sure: let the ledger decide", sub:"Counts it the way the workbook books this barcode", fn:() => addCount(first, code)},
+               {label:"Skip this scan", kind:"danger", fn:() => fb("bad", "Not counted", "No item was picked for " + code)}]));
+  beep("bad");
+  return false;
 }
 function askNewBin(code){
   beep("bad");
   const btns = [{label:"Yes, it is a bin label", kind:"primary", fn:() => {
     addBin(code);
     const lb = readJSON("scanpwa_learned_bins", []); const arr = Array.isArray(lb) ? lb : [];
-    if(!arr.includes(code)){ arr.push(code); try{ localStorage.setItem("scanpwa_learned_bins", JSON.stringify(arr)); }catch(e){} }
+    if(!arr.includes(code)){ arr.push(code); store("scanpwa_learned_bins", JSON.stringify(arr), "the new bin name", "It works until you close this page. After that, scan the label again");  }
     onBin(code);
   }}];
   if(view === "bin" && cur()) btns.push({label:"No, it is an item (record as unknown)", fn:() => addUnknown(code)});
@@ -467,8 +579,8 @@ function openBin(name){
   binRec(name); S.cur = k; save(); view = "bin"; lastLineKey = null; render();
   fb("ok", name, existing ? "Carry on. " + existing.lines.length + " item(s) counted so far" : "Bin open. Scan every item inside");
 }
-function addCount(p, code){
-  const b = cur(), k = ledgerKeyInBin(S.cur, p, code);
+function addCount(p, code, exact){       // exact = the person picked this very item
+  const b = cur(), k = exact ? keyOf(p) : ledgerKeyInBin(S.cur, p, code);
   let l = b.lines.find(x => x.k === k && !x.unk);
   if(l) l.qty += 1;
   else {
@@ -515,8 +627,12 @@ function render(){
 function binChip(b){
   if(b.status !== "done") return '<span class="chip go">in progress</span>';
   const d = diffOf(b);
-  if(!STOCK_AT && !Object.keys(b.exp || {}).length) return '<span class="chip">counted</span>';
+  if(!hasBase(b)) return '<span class="chip">counted</span>';
   return d.nDiff ? '<span class="chip warn">' + d.nDiff + " to check</span>" : '<span class="chip ok">matches</span>';
+}
+function noBaseNote(){
+  const n = noBase().length;
+  return n ? '<div class="note warn"><b>' + n + " bin(s) have no expected numbers.</b> They were finished with no ledger stock loaded. The export says <b>unknown</b> in the Expected column for them. That is not a shortage.</div>" : "";
 }
 function renderHome(){
   const recs = Object.values(S.bins);
@@ -525,17 +641,18 @@ function renderHome(){
   const todo = [...EXP.keys()].filter(k => !S.bins[k]).map(k => EXPNAME.get(k)).sort(natcmp);
   const total = done.length + open.length + todo.length;
   const units = recs.reduce((n, b) => n + unitsOf(b), 0);
-  const withDiff = done.filter(b => diffOf(b).nDiff).length;
+  const withDiff = done.filter(b => hasBase(b) && diffOf(b).nDiff).length;
   let h = '<div class="hero"><div class="big">' + done.length + " of " + total + " bins counted</div>" +
           '<div class="prog"><i style="width:' + (total ? Math.round(100 * done.length / total) : 0) + '%"></i></div>' +
-          '<div class="sub">' + units + " units counted" + (done.length ? " &middot; " + withDiff + " bin(s) to check" : "") + "</div></div>";
+          '<div class="sub">' + units + " units counted" + (done.some(hasBase) ? " &middot; " + withDiff + " bin(s) to check" : "") + "</div></div>";
   if(!CAT.length) h += '<div class="note bad"><b>No product list on this phone.</b> Open Scan &amp; Go and load Data_master.csv first, then come back.</div>';
   if(STOCK_DERIVED) h += '<div class="note warn"><b>Load stock.csv once on this page.</b> The copy on this phone was saved by an older Scan &amp; Go and cannot be used for counting. Menu, then Load stock.csv.</div>';
-  else if(!STOCK_AT) h += '<div class="note warn"><b>Ledger stock is not loaded.</b> You can still count, but this page cannot show differences. Load stock.csv from the Menu.</div>';
+  else if(!STOCK_AT) h += '<div class="note warn"><b>Ledger stock is not loaded.</b> You can still count, but this page cannot show differences, and the export will say <b>unknown</b> in the Expected column. Load stock.csv from the Menu.</div>';
   else {
     const days = (Date.now() - new Date(STOCK_AT).getTime()) / 86400000;
     h += '<div class="note' + (days > 2 ? " warn" : "") + '">Comparing against ledger stock loaded <b>' + esc(ageOf(STOCK_AT)) + "</b> (" + STOCK_N + " balances)." +
          (days > 2 ? " Reload stock.csv if you imported scans since then." : "") + "</div>";
+    h += noBaseNote();
   }
   h += '<button class="btn primary" data-act="cam">Scan a bin label to start</button>' +
        '<div class="two"><button class="btn" data-act="pick">Pick a bin</button><button class="btn" data-act="export">Export</button></div>';
@@ -576,11 +693,12 @@ function whereElse(k, binName){
 }
 function renderResult(){
   const b = cur(), d = diffOf(b);
-  const hasExp = !!STOCK_AT || Object.keys(b.exp || {}).length > 0;
+  const hasExp = hasBase(b);
   let h = '<div class="binhead"><div class="lbl">Result</div><div class="name">' + esc(b.name) + '</div><div class="sub">' +
           b.lines.length + " items &middot; " + unitsOf(b) + " units counted &middot; " + esc(b.doneAt) + "</div></div>";
   const sect = (title, rows, fmt) => rows.length ? "<h2>" + title + " (" + rows.length + ')</h2><div class="list">' + rows.map(fmt).join("") + "</div>" : "";
-  if(!hasExp) h += '<div class="note warn"><b>Count saved.</b> Ledger stock is not loaded, so differences will be worked out on the PC from the export.</div>';
+  if(!hasExp) h += '<div class="note warn"><b>Expected number: unknown.</b> No ledger stock was loaded when this bin was finished, so nothing is compared here. This is not a shortage. The PC works out the differences from the export.' +
+    (STOCK_AT ? " Ledger stock is loaded now: tap Fix count, then Finish this bin, to compare." : "") + '</div>';
   else if(!d.nDiff) h += '<div class="note"><b style="color:var(--ok)">Everything matches the ledger.</b> ' + (d.match.length ? d.match.length + " item(s)." : "The bin is empty and the ledger agrees.") + "</div>";
   else h += '<div class="note warn"><b>' + d.nDiff + " line(s) differ from the ledger.</b> Look again before you confirm. Tap Fix count to change a number.</div>";
   if(hasExp){
@@ -628,13 +746,13 @@ function buildCSV(){
   const H = ["Session","Bin","BinStatus","CountedAt","Recounts","LineType","Ref","UPC","ASIN","Name","ScannedCode","Counted","Expected","Diff","LedgerLoadedAt"];
   const out = [H.join(",")], sid = S.session ? S.session.id : "";
   for(const b of Object.values(S.bins).sort((x, y) => natcmp(x.name, y.name))){
-    const done = b.status === "done", exp = done ? (b.exp || {}) : {};
+    const done = b.status === "done", base0 = done && hasBase(b), exp = done ? (b.exp || {}) : {};
     const base = [sid, b.name, b.status, done ? b.doneAt : b.startedAt, b.recounts || 0];
     const seen = new Set();
     for(const l of b.lines){
       seen.add(l.k);
-      const e = done ? (exp[l.k] || 0) : "";
-      out.push(base.concat([l.unk ? "unknown" : "counted", l.r, l.u, l.a, l.n, l.code, l.qty, e, done ? l.qty - e : "", b.baseline || ""]).map(csvCell).join(","));
+      const e = base0 ? (exp[l.k] || 0) : done ? "unknown" : "";      // never 0 when nobody knows
+      out.push(base.concat([l.unk ? "unknown" : "counted", l.r, l.u, l.a, l.n, l.code, l.qty, e, base0 ? l.qty - e : "", b.baseline || ""]).map(csvCell).join(","));
     }
     if(done){
       for(const k of Object.keys(exp)){
@@ -643,7 +761,7 @@ function buildCSV(){
         out.push(base.concat(["missing", i.r, i.u, i.a, nameOf(k), "", 0, exp[k], -exp[k], b.baseline || ""]).map(csvCell).join(","));
       }
       if(!b.lines.length && !Object.keys(exp).length)
-        out.push(base.concat(["empty", "", "", "", "", "", 0, 0, 0, b.baseline || ""]).map(csvCell).join(","));
+        out.push(base.concat(["empty", "", "", "", "", "", 0, base0 ? 0 : "unknown", base0 ? 0 : "", b.baseline || ""]).map(csvCell).join(","));
     }
   }
   return out.join("\r\n") + "\r\n";
@@ -653,17 +771,34 @@ function openExport(){
   const todo = [...EXP.keys()].filter(k => !S.bins[k]).length;
   let h = '<div class="note">' + done + " bin(s) counted" + (open ? ", <b>" + open + " still in progress</b> (included, marked open)" : "") + ".</div>";
   if(todo) h += '<div class="note warn"><b>' + todo + " bin(s) with ledger stock are not counted yet.</b> You can export now and again later. Every export holds the whole count.</div>";
+  h += noBaseNote();
   if(!recs.length) h += '<div class="note">Nothing to export yet.</div>';
   else h += '<button class="btn primary" data-act="download">Download count file</button><button class="btn" data-act="copy">Copy to clipboard</button>' +
             '<p>Send the file to the PC. Do not open it in Excel. The count stays on this phone until you reset it.</p>';
   openGen("Export the count", h);
 }
 function download(){
-  const blob = new Blob([buildCSV()], {type:"text/csv;charset=utf-8"});
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = "count_" + localStamp().replace(/[ :]/g, "-") + ".csv";
-  document.body.appendChild(a); a.click(); a.remove();
+  const name = "count_" + localStamp().replace(/[ :]/g, "-") + ".csv";
+  try{
+    const blob = new Blob([buildCSV()], {type:"text/csv;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }catch(e){
+    beep("bad");
+    tell("The file was NOT made", name + " could not be made on this phone (" + (e.message || e) + ").\n\nThe count is still here. Try again, or use Copy to clipboard and paste it on the PC. Do not reset the count.");
+    return;
+  }
   S.exportedAt = localStamp(); save();
+}
+async function copyCount(){
+  try{ await navigator.clipboard.writeText(buildCSV()); }
+  catch(e){
+    beep("bad");
+    tell("Nothing was copied", "The phone refused the copy (" + (e.message || e) + ").\n\nThe count is still here. Use Download count file instead.");
+    return;
+  }
+  openGen("Copied", '<div class="note">The count is on the clipboard.</div>');
 }
 function openMenu(){
   const n = Object.keys(S.bins).length;
@@ -673,30 +808,41 @@ function openMenu(){
     "<br>Bins known: <b>" + BINSET.size + "</b>" + (S.session ? "<br>Count session: <b>" + esc(S.session.id) + "</b>" : "") + "</div>" +
     '<button class="btn" data-act="loadstock">Load stock.csv</button>' +
     '<button class="btn" data-act="export">Export the count</button>' +
+    '<button class="btn" data-act="sound">Sound: ' + (soundOn ? "on" : "off") + "</button>" +
     '<button class="btn danger" data-act="reset">Reset the count (' + n + " bins)</button>" +
     "<p>Stock Count " + COUNT_VERSION + ". This page only counts. Receiving, moving and packing stay in Scan &amp; Go.</p>");
 }
-let qtyKey = null;
+let qtyKey = null, qtyWas = "";
+const MAX_QTY = 9999;
 function openQty(k){
   const b = cur(); const l = b && b.lines.find(x => x.k === k); if(!l) return;
-  qtyKey = k; $("qtyTitle").textContent = l.n; $("qtyInput").value = l.qty;
+  qtyKey = k; $("qtyTitle").textContent = l.n; $("qtyInput").value = l.qty; qtyWas = String(l.qty);
   $("qtySheet").classList.add("open");
   setTimeout(() => { $("qtyInput").focus(); $("qtyInput").select(); }, 60);
 }
 function okQty(){
   const v = parseInt($("qtyInput").value, 10);
   $("qtySheet").classList.remove("open");
+  if(v > MAX_QTY){ fb("bad", "That is not a quantity", "The old number was kept"); return; }
   if(isNaN(v) || v < 0) return;
   changeQty(qtyKey, v);
 }
 
 /* ---------------- camera ---------------- */
-let scanner = null, camLast = "", camLastT = 0;
+/* c2: a code counts ONCE while it stays in view: every sighting renews its lockout, so
+   it must be out of view for CAM_AWAY_MS before it counts again. Kept per code. */
+const CAM_AWAY_MS = 1500;
+let scanner = null, camSeen = new Map(), camLastT = 0, camHitTimer = 0;
+function camHit(good){
+  const h = $("camHit");
+  h.textContent = good ? "\u2713 SCANNED" : "NOT COUNTED"; h.className = good ? "show" : "show bad";
+  clearTimeout(camHitTimer); camHitTimer = setTimeout(() => { h.className = ""; }, 700);
+}
 function openCam(){
   $("camTitle").textContent = (view === "bin" && cur()) ? "Counting " + cur().name : "Scan a bin label";
-  $("camFb").className = "fb"; $("camFb").innerHTML = fbHTML("", "Ready", (view === "bin" && cur()) ? "Point at an item barcode" : "Point at a bin label");
+  $("camFb").className = "fb"; $("camFb").innerHTML = fbHTML("", "Ready", (view === "bin" && cur()) ? "Each item counts once. For one more of the same, move it away for 2 seconds or tap +" : "Point at a bin label");
   $("camSheet").classList.add("open");
-  camLast = ""; camLastT = 0;
+  camSeen = new Map(); camLastT = 0;
   if(typeof Html5Qrcode === "undefined"){
     $("reader").innerHTML = '<div style="color:var(--warn);padding:26px 18px;font-size:13px;line-height:1.6">The camera reader did not load. Type the code instead, or use a Bluetooth scanner.</div>';
     return;
@@ -711,11 +857,11 @@ function openCam(){
 }
 function camDecode(code){
   if(!code) return;
-  const now = Date.now();
-  if(code === camLast && now - camLastT < 1500) return;    // same label still in view
-  if(now - camLastT < 500) return;                          // short pause between reads
-  camLast = code; camLastT = now;
-  handleScan(code);
+  const now = Date.now(), id = up(code), seen = camSeen.get(id);
+  if(seen !== undefined && now - seen < CAM_AWAY_MS){ camSeen.set(id, now); return; }   // still in view
+  if(now - camLastT < 500) return;                                                     // short pause between reads
+  camSeen.set(id, now); camLastT = now;
+  camHit(handleScan(code) !== false && !document.querySelector("#askSheet.open"));
 }
 function stopCam(){
   $("camSheet").classList.remove("open");
@@ -735,12 +881,14 @@ document.addEventListener("click", e => {
   else if(act === "open"){ closeGen(); onBin(el.dataset.bin); }
   else if(act === "export"){ openExport(); }
   else if(act === "download") download();
-  else if(act === "copy") navigator.clipboard.writeText(buildCSV()).then(() => openGen("Copied", '<div class="note">The count is on the clipboard.</div>'), err => openGen("Copy failed", '<div class="note bad">' + esc(err) + "</div>"));
+  else if(act === "copy") copyCount();
+  else if(act === "sound"){ soundOn = !soundOn; let kept = true; try{ localStorage.setItem("scanpwa_sound", soundOn ? "on" : "off"); }catch(e){ kept = false; } beep("ok"); openMenu();
+    if(!kept) tell("Sound setting not saved", "The phone did not save it. It lasts until you close this page; then set it again."); }
   else if(act === "loadstock"){ closeGen(); $("stockInput").click(); }
   else if(act === "reset"){
     closeGen();
     const n = Object.keys(S.bins).length;
-    ask("Reset the whole count?", n + " bin(s) will be cleared from this phone." + (S.exportedAt ? "\nLast export: " + S.exportedAt : "\nYou have NOT exported this count yet."),
+    ask("Reset the whole count?", n + " bin(s) will be cleared from this phone." + (S.exportedAt ? "\nDownload was tapped at " + S.exportedAt + ". Check that the file arrived on the PC first." : "\nYou have NOT exported this count yet."),
         [{label:"Keep the count", kind:"primary"}, {label:"Clear everything", kind:"danger", fn:() => { S = {v:1, session:null, bins:{}, cur:null}; pendingNext = null; save(); view = "home"; loadShared(); render(); }}]);
   }
   else if(act === "typed"){ const i = $("code"); if(i){ const v = i.value; i.value = ""; handleScan(v); } }
@@ -759,27 +907,91 @@ document.addEventListener("click", e => {
   else if(act === "recount"){ const b = cur(); if(b){ b.status = "open"; b.recounts = (b.recounts || 0) + 1; b.doneAt = ""; save(); view = "bin"; render(); fb("", "Fix the numbers", "Tap a number to type it, or scan again. Then Finish this bin."); } }
   else if(act === "confirm"){ const next = pendingNext; pendingNext = null; S.cur = null; save(); view = "home"; if(next) openBin(next); else render(); }
 });
+/* c2: finds the scanner's part in the keys typed into a box. Same function as in
+   Scan & Go. keys = [{c, t, v}]: character, time in ms, value of the box before it. */
+function scanInKeys(keys, known){
+  const n = keys.length;
+  if(n<2) return null;
+  const text = i => keys.slice(i).map(k=>k.c).join('').trim();
+  const avg = i => n-1>i ? (keys[n-1].t-keys[i].t)/(n-1-i) : 0;
+  const starts = [0];
+  let big = 0, bigAt = 0;
+  for(let i=1;i<n;i++){
+    const g = keys[i].t-keys[i-1].t;
+    if(g>=150) starts.push(i);
+    if(g>=400 && g>=big){ big = g; bigAt = i; }
+  }
+  for(const i of starts){
+    const c = text(i), digits = /^\d+$/.test(c);
+    if(c.length < (digits?4:2)) continue;             /* 1 to 3 digits are a quantity */
+    if(avg(i) <= (c.length<6?60:120) && known(c)) return {code:c, start:i};
+  }
+  const c = text(bigAt);
+  if(avg(bigAt)<=120 && c.length >= (/^\d+$/.test(c)?8:4)) return {code:c, start:bigAt};
+  return null;
+}
+const isKnownCode = c => BINSET.has(c.toLowerCase()) || !!resolve(c);
+let KEYS = [], KEYS_IN = null;
 document.addEventListener("keydown", e => {
-  const t = e.target;
-  if(t && t.id === "code" && e.key === "Enter"){ const v = t.value; t.value = ""; handleScan(v); e.preventDefault(); return; }
-  if(t && t.id === "qtyInput" && e.key === "Enter"){ okQty(); e.preventDefault(); return; }
-  if(t && t.closest && t.closest("input,textarea")) return;
+  if(askKey(e)) return;
+  if(e.ctrlKey || e.metaKey || e.altKey || !e.key) return;
+  const t = e.target, field = (t && t.closest) ? t.closest("input,textarea") : null;
+  if(field && field.id === "code"){
+    KEYS = [];
+    if(e.key === "Enter"){ const v = field.value; field.value = ""; handleScan(v); e.preventDefault(); }
+    return;
+  }
+  const now = Date.now();
+  if(field !== KEYS_IN){ KEYS = []; KEYS_IN = field; }
+  if(e.key.length === 1){
+    if(!field && KEYS.length && now - KEYS[KEYS.length-1].t > 1000) KEYS = [];
+    /* a space inside a bin name must not press the button that has focus */
+    if(!field && KEYS.length && e.key === " ") e.preventDefault();
+    KEYS.push({c:e.key, t:now, v:field ? field.value : ""});
+    return;
+  }
+  if(e.key === "Backspace"){ KEYS = []; return; }
+  if(e.key !== "Enter") return;
+  const keys = KEYS; KEYS = [];
   /* a Bluetooth scanner types fast and ends with Enter. Catch it without a focused field */
-  if(e.key === "Enter"){ if(kbuf){ const c = kbuf; kbuf = ""; handleScan(c); } return; }
-  if(e.key && e.key.length === 1){ const now = Date.now(); if(now - kT > 400) kbuf = ""; kbuf += e.key; kT = now; }
-});
-let kbuf = "", kT = 0;
+  if(!field){
+    const c = keys.map(k => k.c).join("").trim();
+    if(c.length < 2) return;
+    e.preventDefault(); e.stopPropagation(); handleScan(c);
+    return;
+  }
+  const hit = scanInKeys(keys, isKnownCode);
+  if(field.id === "qtyInput"){
+    e.preventDefault(); e.stopPropagation();
+    const v = String(field.value).replace(/[^0-9]/g, "");
+    if(!hit && v.length < 8){ okQty(); return; }
+    /* a scan landed in the quantity box: keep the quantity, then handle the scan */
+    field.value = hit && hit.start > 0 ? keys[hit.start].v : qtyWas;
+    okQty(); handleScan(hit ? hit.code : v);
+    return;
+  }
+  if(field.id === "binSearch"){
+    const c = hit ? hit.code : field.value.trim();
+    if(!BINSET.has(c.toLowerCase()) && !(hit && resolve(c))) return;
+    e.preventDefault(); e.stopPropagation(); closeGen(); handleScan(c);
+  }
+}, true);
 $("stockInput").addEventListener("change", e => {
   const f = e.target.files[0]; if(!f) return;
   const rd = new FileReader();
   rd.onload = ev => {
     try{
       const s = parseStockCSV(String(ev.target.result));
-      localStorage.setItem("scanpwa_stock", JSON.stringify({idx:s.idx, n:s.n, loadedAt:new Date().toISOString(), rows:s.rows}));
+      if(!store("scanpwa_stock", JSON.stringify({idx:s.idx, n:s.n, loadedAt:new Date().toISOString(), rows:s.rows}),
+                "the ledger stock you just loaded", "This page still uses what it had before. Export the count, close other pages, then load stock.csv again")){
+        tell("Ledger stock was NOT loaded", "The file is fine, but this phone could not save it. This page still uses what it had before (" + (STOCK_AT ? "stock loaded " + ageOf(STOCK_AT) : "no ledger stock") + ").\n\nExport the count first, then try again.");
+        return;
+      }
       loadShared(); render();
-      ask("Ledger stock loaded", s.n + " balances from " + f.name + ".\nBins you already finished keep the numbers they were compared with.", [{label:"OK", kind:"primary"}]);
+      ask("Ledger stock loaded", s.n + " balances from " + f.name + ".\nBins you already finished keep the numbers they were compared with." + (noBase().length ? "\n" + noBase().length + " finished bin(s) have no expected numbers. To compare one, open it, tap Fix count, then Finish this bin." : ""), [{label:"OK", kind:"primary"}]);
     }catch(err){ ask("Could not read that file", String(err.message || err), [{label:"OK", kind:"primary"}]); }
   };
+  rd.onerror = () => tell("Nothing was loaded", "The phone could not open " + f.name + ". If the file is in a cloud folder, download it to the phone first, then load it again.");
   rd.readAsText(f); e.target.value = "";
 });
 

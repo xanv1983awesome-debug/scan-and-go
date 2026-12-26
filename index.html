@@ -71,7 +71,38 @@ svg{display:block}
 .tab{flex:1;text-align:center;padding:11px 4px;border-radius:12px;background:var(--panel);
   border:1px solid var(--line);color:var(--mut);font-weight:700;font-size:11.5px;
   text-transform:uppercase;letter-spacing:.09em;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-.tab.on{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:var(--shadow-sm)}
+.tab.on{background:var(--mode,var(--accent));border-color:var(--mode,var(--accent));color:#fff;box-shadow:var(--shadow-sm)}
+/* v21: each job has its own colour and a line that names it, so the wrong tab is
+   visible at a glance (the 08-22 move was scanned in the Receive tab) */
+body[data-mode="receive"]{--mode:#c05a30}
+body[data-mode="fba"]{--mode:#2563c9}
+body[data-mode="pack"]{--mode:#7c3aed}
+body[data-mode="move"]{--mode:#0b7a5b}
+#modeBar{margin:0 16px 4px;padding:7px 12px;border-radius:var(--radius-sm);background:var(--mode,var(--accent));
+  color:#fff;font-size:13px;font-weight:800;text-align:center}
+/* v21: message shown on top of an open sheet, where the normal bar is covered */
+#toast{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));z-index:60;display:none;
+  padding:13px 14px;border-radius:12px;font-size:14px;font-weight:700;line-height:1.35;color:#fff;background:#1c7a50;
+  box-shadow:var(--shadow-lg)}
+#toast.warn{background:#94600a} #toast.err{background:#b3261e} #toast.show{display:block}
+/* v22: stays on screen while something could not be saved on this phone */
+#saveWarn{position:relative;z-index:30;display:none;margin:0 16px 4px;padding:9px 12px;border-radius:var(--radius-sm);
+  background:#b3261e;color:#fff;font-size:12.5px;font-weight:700;line-height:1.4;white-space:pre-line}
+#saveWarn.show{display:block}
+/* v22: the page's own question, above every other sheet */
+#askSheet{z-index:40}
+#askBody{white-space:pre-line;font-size:14px;overflow-wrap:anywhere}
+#askNote{display:none;margin:0 18px 14px;padding:10px 12px;border-radius:10px;background:#b3261e;color:#fff;
+  font-size:13px;font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+#askNote.show{display:block}
+#askBtns button{flex-direction:column;gap:2px;min-height:48px;overflow-wrap:anywhere}
+#askBtns .sub{font-size:11.5px;font-weight:500;color:var(--mut)}
+#askBtns .eb1 .sub{color:inherit;opacity:.85}
+#askBtns .danger{background:var(--panel2);color:var(--danger);border:1px solid var(--danger)}
+#camview{position:relative}
+#camHit{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;pointer-events:none;
+  background:rgba(16,150,96,.55);color:#fff;font-size:26px;font-weight:900;letter-spacing:.06em}
+#camHit.bad{background:rgba(190,40,40,.6)} #camHit.show{display:flex}
 
 /* â”€â”€ bin context â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .binbar{display:flex;gap:8px;padding:6px 16px}
@@ -266,6 +297,8 @@ svg{display:block}
   <div class="tab" data-m="pack">Pack FBA</div>
   <div class="tab" data-m="move">Move</div>
 </div>
+<div id="modeBar"></div>
+<div id="saveWarn"></div>
 
 <div class="binbar">
   <div class="binbox" id="fromBox">
@@ -302,11 +335,13 @@ svg{display:block}
 <div class="hint" id="hint">Bluetooth scanner: just scan &#8226; tap field for manual entry</div>
 
 <div id="flash"></div>
+<div id="toast"></div>
 
 <div class="tapehead">
   <span class="t1">This session</span>
   <span style="display:flex;align-items:center;gap:10px">
     <span class="t2" id="counts">0 items &#183; 0 units</span>
+    <button id="btnSound" class="clearall" title="Sound on or off"></button>
     <button id="btnClearAll" class="clearall" title="Clear all items"></button>
   </span>
 </div>
@@ -330,7 +365,7 @@ svg{display:block}
 <div class="sheet" id="camSheet">
   <div class="sheetin">
     <div class="sheethead"><span id="camTitle">Camera scan</span><span class="x" onclick="stopCam()"></span></div>
-    <div id="camview"><div id="reader"></div></div>
+    <div id="camview"><div id="reader"></div><div id="camHit"></div></div>
     <div id="camStatus">Point at a bin QR or item barcode</div>
     <button id="camDone" onclick="stopCam()">Done</button>
   </div>
@@ -345,6 +380,11 @@ svg{display:block}
       <button class="eb1" onclick="downloadCSV()">Save CSV file</button>
       <button class="eb2" onclick="copyCSV()">Copy CSV to clipboard</button>
       <button class="eb2" onclick="clearSession()">Finish &amp; clear session</button>
+    </div>
+    <div id="batchBlock" style="display:none">
+      <div class="sheethead" style="padding-top:4px"><span style="font-size:14px">Files already saved</span></div>
+      <div class="exportbody">Did a file not arrive? Save the same one again here. It keeps its session id. Import it once only.</div>
+      <div class="exportbtns" id="batchList"></div>
     </div>
     <div id="weightBlock" style="display:none">
       <div class="sheethead" style="padding-top:4px"><span style="font-size:14px">Box weights &amp; sizes</span></div>
@@ -403,9 +443,8 @@ svg{display:block}
 <div class="sheet" id="catSheet">
   <div class="sheetin">
     <div class="sheethead"><span>Catalog</span><span class="x" onclick="closeCatalog()"></span></div>
-    <div class="catbody">Loaded from a snapshot embedded when this file was built. Refresh it any time
-      by loading the latest <b>Data_master.csv</b> from <b>Tools\</b> &mdash; it's saved on this device
-      for next time, no rebuild needed.</div>
+    <div class="catbody">The product list comes from <b>Data_master.csv</b> (in <b>Tools\</b>). Load the
+      latest one here any time &mdash; it's saved on this device for next time.</div>
     <div class="catstat">
       <div class="c"><div class="k">Items</div><div class="v" id="catCount">&mdash;</div></div>
       <div class="c"><div class="k">Source</div><div class="v" id="catSource" style="font-size:13px">&mdash;</div></div>
@@ -433,6 +472,16 @@ svg{display:block}
   </div>
 </div>
 
+<!-- question (v22, used instead of the browser's own OK / Cancel box: a scanner's Enter cannot answer it) -->
+<div class="sheet" id="askSheet">
+  <div class="sheetin">
+    <div class="sheethead"><span id="askTitle"></span></div>
+    <div class="exportbody" id="askBody"></div>
+    <div id="askNote"></div>
+    <div class="exportbtns" id="askBtns"></div>
+  </div>
+</div>
+
 <!-- add new item sheet -->
 <div class="sheet" id="newItemSheet">
   <div class="sheetin">
@@ -443,7 +492,7 @@ svg{display:block}
       <label>UPC</label>
       <input id="niUpc" inputmode="numeric" pattern="[0-9]*" placeholder="barcode number">
       <label>Reference # / Set #</label>
-      <input id="niRef" placeholder="e.g. 60448">
+      <input id="niRef" placeholder="set or model number">
       <div class="note">Need at least one of UPC or Ref #. This adds the item to your device's
         catalog right away so you can log it into this session immediately — it still needs to
         go into <b>Data_master.csv</b> for good; the export screen will give you a ready-to-paste
@@ -480,7 +529,9 @@ const ICONS = {
   err:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   box:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12l8.73-5.04M12 22.08V12"/></svg>',
   trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/></svg>',
-  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  sound:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  mute:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4zM16 9l6 6M22 9l-6 6"/></svg>'
 };
 document.querySelectorAll('.mark').forEach(e=>e.innerHTML=ICONS.box);
 document.getElementById('fromBox').querySelector('.lbl').innerHTML = ICONS.from+' From';
@@ -515,8 +566,99 @@ document.querySelector('#newItemSheet .eb2').innerHTML = ICONS.x+'Cancel';
    keep APP_VERSION equal to the service-worker cache suffix (build_shell.py --repo
    writes it into the repo's sw.js for you). The version shows in the app bar so a
    stale install is visible at a glance instead of being guessed at. */
-const APP_VERSION = "v20";
-const APP_UPDATED = "2026-11-22";
+const APP_VERSION = "v22";
+const APP_UPDATED = "2026-12-26";
+
+/* v22: SAVING. Every write to the phone's memory goes through store(). When that memory
+   is full or blocked it says what was not saved and what to do, and a red bar stays on
+   screen until that same thing is saved again. It never throws: before this a full
+   memory stopped the action half way, or failed with no message at all. */
+const SAVE_FAILED = new Map();      /* saved key -> message */
+function renderSaveWarn(){
+  const el = document.getElementById('saveWarn');
+  el.textContent = [...SAVE_FAILED.values()].join('\n');
+  el.className = SAVE_FAILED.size ? 'show' : '';
+}
+function store(key, value, what, todo){
+  try{ localStorage.setItem(key, value); }
+  catch(e){
+    const first = !SAVE_FAILED.has(key);
+    SAVE_FAILED.set(key, 'NOT saved on this phone: '+what+'. '+todo);
+    renderSaveWarn();
+    if(first){ toast('err', SAVE_FAILED.get(key)); signal('err'); }
+    return false;
+  }
+  if(SAVE_FAILED.delete(key)) renderSaveWarn();
+  return true;
+}
+
+/* v22: QUESTIONS. The browser's OK / Cancel box could be answered by the Enter that a
+   Bluetooth scanner sends after every scan. This one is answered by a tap only:
+   no key reaches a button while it is open, and a tap in the first moment does not
+   count either (it was meant for what was on screen before). A scan made while it is
+   open is refused out loud, never dropped in silence.
+   buttons = [{label, sub, kind, fn}]. Put the safe answer first. */
+const ASK_GUARD_MS = 350;
+let askAt = 0, askKeys = '', askKeyAt = 0, askRefused = [];
+const askQueue = [];
+function askOpen(){ return document.getElementById('askSheet').classList.contains('open'); }
+function ask(title, body, buttons){
+  if(askOpen()){ askQueue.push([title, body, buttons]); return; }
+  KEYS = []; askKeys = ''; askRefused = [];
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  document.getElementById('askTitle').textContent = title;
+  document.getElementById('askBody').textContent = body||'';
+  document.getElementById('askNote').className = '';
+  const box = document.getElementById('askBtns');
+  box.innerHTML = '';
+  buttons.forEach(b=>{
+    const el = document.createElement('button');
+    el.className = b.kind||'eb2';
+    el.textContent = b.label;
+    if(b.sub){
+      const s = document.createElement('span');
+      s.className = 'sub'; s.textContent = b.sub; el.appendChild(s);
+    }
+    el.onclick = ()=>{
+      if(!askOpen() || Date.now()-askAt < ASK_GUARD_MS) return;
+      document.getElementById('askSheet').classList.remove('open');
+      /* the item may still be in front of the camera: do not count it a second time */
+      const now = Date.now();
+      for(const k of [...camSeen.keys()]) camSeen.set(k, now);
+      if(b.fn) b.fn();
+      if(!askOpen() && askQueue.length) ask(...askQueue.shift());
+      focusScan();
+    };
+    box.appendChild(el);
+  });
+  askAt = Date.now();
+  document.getElementById('askSheet').classList.add('open');
+}
+function tell(title, body){ ask(title, body, [{label:'OK', kind:'eb1'}]); }
+function askRefuse(code){
+  askRefused.push(code);
+  const el = document.getElementById('askNote');
+  el.className = 'show';
+  el.textContent = 'NOT recorded: '+askRefused.join(', ')+'. Answer this question first, then scan again.';
+  signal('err');
+}
+/* true = the key belongs to an open question and must go nowhere else */
+function askKey(e){
+  if(!askOpen()) return false;
+  if((e.ctrlKey || e.metaKey) && e.key!=='Enter' && e.key!==' ') return true;   /* reload and the like */
+  e.preventDefault(); e.stopPropagation();
+  if(e.type!=='keydown' || !e.key) return true;
+  const now = Date.now();
+  if(now-askKeyAt>1000) askKeys = '';
+  askKeyAt = now;
+  if(e.key==='Enter'){
+    const c = askKeys.trim(); askKeys = '';
+    if(c.length>=2) askRefuse(c);
+  } else if(e.key.length===1) askKeys += e.key;
+  return true;
+}
+document.addEventListener('keyup', askKey, true);       /* a space presses a button on key UP */
+document.addEventListener('keypress', askKey, true);
 
 const SNAPSHOT_DATE = "2026-06-27T00:00:00Z";
 const CATALOG = [];  // shell build: catalog is never published — load Data_master.csv on-device
@@ -545,7 +687,7 @@ try{
    Data_master.csv catches up with an item, the official record takes over. */
 let LOCAL_ADDITIONS = [];
 try{ LOCAL_ADDITIONS = JSON.parse(localStorage.getItem('scanpwa_local_additions')||'[]'); }catch(e){}
-function saveLocalAdditions(){ localStorage.setItem('scanpwa_local_additions', JSON.stringify(LOCAL_ADDITIONS)); }
+function saveLocalAdditions(){ return store('scanpwa_local_additions', JSON.stringify(LOCAL_ADDITIONS), 'the items you added on this phone', 'Export the New SKUs now and do not close the app'); }
 
 /* New items are ALSO queued here until you've pasted them into the New_SKUs
    sheet in Excel and run AddNewSKUs — independent of the scan session, so
@@ -553,7 +695,7 @@ function saveLocalAdditions(){ localStorage.setItem('scanpwa_local_additions', J
    go into the workbook. Cleared only by an explicit "done in Excel" tap. */
 let NEW_SKUS = [];
 try{ NEW_SKUS = JSON.parse(localStorage.getItem('scanpwa_new_skus')||'[]'); }catch(e){}
-function saveNewSkus(){ localStorage.setItem('scanpwa_new_skus', JSON.stringify(NEW_SKUS)); }
+function saveNewSkus(){ return store('scanpwa_new_skus', JSON.stringify(NEW_SKUS), 'the New SKUs list for Excel', 'Export the New SKUs now and do not close the app'); }
 
 /* FNSKU -> ASIN, learned once and kept forever.
    Data_master.csv has no FNSKU column, and the FBA label is stuck OVER the
@@ -565,7 +707,7 @@ function saveNewSkus(){ localStorage.setItem('scanpwa_new_skus', JSON.stringify(
    hand the first time it's scanned) and every future pack knows it. */
 let FNSKU_MAP = {};
 try{ FNSKU_MAP = JSON.parse(localStorage.getItem('scanpwa_fnsku_map')||'{}'); }catch(e){}
-function saveFnskuMap(){ localStorage.setItem('scanpwa_fnsku_map', JSON.stringify(FNSKU_MAP)); }
+function saveFnskuMap(){ return store('scanpwa_fnsku_map', JSON.stringify(FNSKU_MAP), 'the new FBA label links', 'They work until you close the app. After that, link them again'); }
 function learnFnsku(fnsku, asin){
   if(!fnsku) return false;
   const f = fnsku.toUpperCase();
@@ -579,7 +721,7 @@ const isFnsku = c => /^X00[A-Z0-9]{7}$/i.test((c||'').trim());
    when one happens to be loaded — to check packed against expected. */
 let SHIPMENT = [];
 try{ SHIPMENT = JSON.parse(localStorage.getItem('scanpwa_shipment')||'[]'); }catch(e){}
-function saveShipment(){ localStorage.setItem('scanpwa_shipment', JSON.stringify(SHIPMENT)); }
+function saveShipment(){ return store('scanpwa_shipment', JSON.stringify(SHIPMENT), 'the change to the loaded shipment', 'It works until you close the app. After that, load or clear the shipment again'); }
 
 function parseShipmentCSV(text){
   const rows = csvRows(text);
@@ -603,16 +745,44 @@ function parseShipmentCSV(text){
    is split across shelves. Any of them is a correct place to pick from. */
 function binMatches(expected, actual){
   if(!expected || !actual) return true;
-  return expected.split(/[;,]/).map(s=>s.trim().toLowerCase())
-                 .filter(Boolean).includes(actual.trim().toLowerCase());
+  /* v21: the pick list writes "bin (n)", n = units held there. Compare the full name
+     first, then the name without that count. */
+  const want = actual.trim().toLowerCase();
+  return expected.split(/[;,]/).map(s=>s.trim().toLowerCase()).filter(Boolean)
+                 .some(s=>s===want || s.replace(/\s*\(\d+(?:\.\d+)?\)$/, '')===want);
 }
 
+/* v21: one barcode is written several ways: 12 digits (UPC-A), 13 with a zero in
+   front (EAN-13), or with its leading zeros lost in Excel. All of them are one code. */
+function codeForms(code){
+  const c = String(code==null?'':code).trim().toUpperCase();
+  if(!/^\d{8,14}$/.test(c)) return [c];
+  const z = c.replace(/^0+/, '');
+  if(z.length<8) return [c];      /* a 7-digit set number is not a barcode */
+  return [...new Set([z.padStart(12,'0'), z.padStart(13,'0'), z.padStart(14,'0'), z, c])];
+}
+/* v21: the workbook's own rule (ImportStaging.ResolveItem): the Reference# column
+   first, then UPC, then ASIN, and the FIRST row wins. Before this the LAST row won for
+   a UPC, so a shared barcode showed one product and booked another. */
+let WB_IDX = Object.create(null);
+let ROWS_BY = Object.create(null);  /* v22: identifier -> every row that carries it */
 function buildIndex(cat){
-  const idx = {};
-  for(const p of cat){
-    if(p.u) idx[p.u] = p;
-    if(p.r && !idx[p.r]) idx[p.r] = p;
-    if(p.a && !idx[p.a.toUpperCase()]) idx[p.a.toUpperCase()] = p;
+  const exact = Object.create(null);
+  ROWS_BY = Object.create(null);
+  for(const col of ['r','u','a']) for(const p of cat){
+    const k = String(p[col]||'').trim().toUpperCase();
+    if(!k) continue;
+    if(!exact[k]) exact[k] = p;
+    const all = ROWS_BY[k] || (ROWS_BY[k] = []);
+    if(!all.includes(p)) all.push(p);
+  }
+  WB_IDX = exact;
+  const idx = Object.assign(Object.create(null), exact);
+  for(const k in exact){
+    const forms = codeForms(k);
+    if(forms.length<2) continue;
+    const win = exact[forms.find(f=>exact[f])];
+    for(const f of forms) idx[f] = win;
   }
   /* FNSKUs last: they can't collide with a UPC/Ref#, and if one somehow did we
      want the catalog's richer record to win. Resolving through the ASIN means a
@@ -626,14 +796,26 @@ function buildIndex(cat){
   return idx;
 }
 let IDX;
+function lookup(code){
+  for(const f of codeForms(code)) if(IDX[f]) return IDX[f];
+  return null;
+}
+/* The Input Item for the import: an identifier the workbook resolves to exactly this
+   row. Normally the UPC, as before; the Reference# when another row owns that UPC. */
+function exportKeyFor(p){
+  for(const c of [p.u, p.r, (p.u||p.r) ? p.a : '']) if(c && WB_IDX[String(c).trim().toUpperCase()]===p) return c;
+  return p.u||p.r||'';
+}
 function rebuildIndex(){ IDX = buildIndex([...ACTIVE_CATALOG, ...LOCAL_ADDITIONS]); }
 rebuildIndex();
 
 /* expected/packed bookkeeping, keyed by ASIN then FNSKU */
-function shipFor(p){
+function shipFor(p, code){
   if(!SHIPMENT.length) return null;
   const a = (p.a||'').toUpperCase();
-  return SHIPMENT.find(s=>a && s.a===a) || null;
+  /* v22: a shipment file may carry only the FBA labels, without an ASIN column */
+  const f = fnskuFor(p, code||'');
+  return SHIPMENT.find(s=>a && s.a===a) || SHIPMENT.find(s=>f && s.f===f) || null;
 }
 function packedFor(s){
   if(!s) return 0;
@@ -666,7 +848,7 @@ function learnBin(name){
   LOCATIONS.push(n); LOCSET.add(n.toLowerCase());
   if(!LEARNED_BINS.includes(n)){
     LEARNED_BINS.push(n);
-    localStorage.setItem('scanpwa_learned_bins', JSON.stringify(LEARNED_BINS));
+    store('scanpwa_learned_bins', JSON.stringify(LEARNED_BINS), 'the new bin name(s)', 'They work until you close the app. After that, load bins.csv or scan the label again');
   }
   return true;
 }
@@ -749,10 +931,13 @@ function openCatalog(){
 }
 function clearLocalAdditions(){
   if(!LOCAL_ADDITIONS.length){ return; }
-  if(!confirm('Remove '+LOCAL_ADDITIONS.length+' locally-added item(s) from this device\'s catalog? '+
-    'Only do this once they are confirmed added in Data_master.csv — this does not touch Excel.')) return;
-  LOCAL_ADDITIONS = []; saveLocalAdditions(); rebuildIndex(); renderCatMeta();
-  document.getElementById('catLocal').textContent = 'none';
+  ask('Remove the items added on this phone?', LOCAL_ADDITIONS.length+' item(s) will leave this phone\'s catalog. '+
+      'Only do this once they are in Data_master.csv. This does not touch Excel.', [
+    {label:'Keep them', kind:'eb1'},
+    {label:'Yes, remove '+LOCAL_ADDITIONS.length+' item(s)', kind:'danger', fn:()=>{
+      LOCAL_ADDITIONS = []; saveLocalAdditions(); rebuildIndex(); renderCatMeta();
+      document.getElementById('catLocal').textContent = 'none';
+    }}]);
 }
 
 /* ══ ADD NEW ITEM (in the field — UPC/Ref# only, no Excel round-trip needed first) ══ */
@@ -768,7 +953,7 @@ function openAddItem(prefillUpc){
   document.getElementById('newItemSheet').classList.add('open');
 }
 function closeAddItem(){ document.getElementById('newItemSheet').classList.remove('open'); focusScan(); }
-/* A reference is one token with a digit in it (60448, GWB36-JDL94, B0F2BFSPBN);
+/* A reference is one token with a digit in it (a set number, a model code, an ASIN);
    a product name has spaces. Name-looks-like-a-code AND ref-looks-like-a-name
    together is the swap; either one alone is left alone. */
 function looksSwapped(name, ref){
@@ -777,36 +962,43 @@ function looksSwapped(name, ref){
 function oddUpcLength(upc){
   return /^\d+$/.test(upc) && [8,12,13,14].indexOf(upc.length) < 0;
 }
-function confirmAddItem(){
-  let name = document.getElementById('niName').value.trim();
+/* done = the questions already answered for what is typed now */
+function confirmAddItem(done){
+  done = done||{};
+  const name = document.getElementById('niName').value.trim();
   const upc = document.getElementById('niUpc').value.trim();
-  let ref = document.getElementById('niRef').value.trim();
-  if(!upc && !ref){ alert('Enter at least a UPC or a Reference #.'); return; }
+  const ref = document.getElementById('niRef').value.trim();
+  if(!upc && !ref){ tell('Nothing was added', 'Enter at least a UPC or a Reference #.'); return; }
   /* v19: two slips found in the real New SKU queue on 2026-11-21. Six items had the
      set number typed into "Product name" and the name typed into "Reference #";
      one UPC was typed with a digit missing (11 digits), which Excel would have
      added as a second, junk row for an item it already had. Both are questions,
      not blocks: an item with no barcode is legitimately keyed by its ASIN. */
-  if(looksSwapped(name, ref)){
-    if(confirm('These two look swapped:\n\nProduct name:  '+name+'\nReference #:  '+ref+
-               '\n\nOK = swap them\nCancel = keep them as typed')){
-      const t = name; name = ref; ref = t;
-      document.getElementById('niName').value = name;
-      document.getElementById('niRef').value = ref;
-    }
+  if(!done.swap && looksSwapped(name, ref)){
+    ask('These two look swapped', 'Product name:  '+name+'\nReference #:  '+ref, [
+      {label:'Yes, swap them', kind:'eb1', fn:()=>{
+        document.getElementById('niName').value = ref;
+        document.getElementById('niRef').value = name;
+        confirmAddItem({swap:1});
+      }},
+      {label:'No, keep them as typed', fn:()=>confirmAddItem({swap:1})},
+      {label:'Go back'}]);
+    return;
   }
-  if(oddUpcLength(upc)){
-    if(!confirm('This UPC has '+upc.length+' digits:\n\n'+upc+'\n\nA barcode has 12 or 13.\n\n'+
-                'OK = keep it\nCancel = go back and fix it')) return;
+  if(!done.len && oddUpcLength(upc)){
+    ask('Is this barcode right?', 'This UPC has '+upc.length+' digits:\n'+upc+'\n\nA barcode has 12 or 13.', [
+      {label:'Go back and fix it', kind:'eb1'},
+      {label:'Yes, keep it as it is', fn:()=>confirmAddItem({swap:1, len:1})}]);
+    return;
   }
-  if(upc && IDX[upc]){ alert('That UPC is already in the catalog: '+IDX[upc].n); return; }
-  if(ref && IDX[ref]){ alert('That Reference # is already in the catalog: '+IDX[ref].n); return; }
+  if(upc && lookup(upc)){ tell('Nothing was added', 'That UPC is already in the catalog: '+lookup(upc).n); return; }
+  if(ref && lookup(ref)){ tell('Nothing was added', 'That Reference # is already in the catalog: '+lookup(ref).n); return; }
   const item = {n: name||'(unnamed — add name in Excel)', u: upc, r: ref, a: ''};
   LOCAL_ADDITIONS.push(item); saveLocalAdditions();
   NEW_SKUS.push({name, upc, ref, addedAt: new Date().toISOString()}); saveNewSkus();
   rebuildIndex(); renderCatMeta();
   closeAddItem();
-  const need = needs();
+  const need = needsForItem();
   if(need){
     flash('warn', item.n, 'Added to catalog. Set the '+need.toUpperCase()+' bin, then scan it to log it.', '');
   } else {
@@ -854,15 +1046,18 @@ function parseCatalogCSV(text){
   }
   return out;
 }
+function notOpened(f){
+  tell('Nothing was loaded', 'The phone could not open '+f.name+'. If the file is in a cloud folder, download it to the phone first, then load it again.');
+}
 document.getElementById('fileInput').addEventListener('change', e=>{
   const f = e.target.files[0]; if(!f) return;
   const rd = new FileReader();
   rd.onload = ev=>{
     try{
       const items = parseCatalogCSV(ev.target.result);
-      if(!items.length){ alert('No rows found in that file.'); return; }
+      if(!items.length){ tell('Nothing was loaded', 'No rows found in that file. The old data on this phone is unchanged.'); return; }
       const loadedAt = new Date().toISOString();
-      localStorage.setItem('scanpwa_catalog', JSON.stringify({items, loadedAt}));
+      const kept = store('scanpwa_catalog', JSON.stringify({items, loadedAt}), 'the product list', 'The new list works until you close the app. After that, load Data_master.csv again');
       ACTIVE_CATALOG = items; CATALOG_SOURCE='refreshed'; CATALOG_LOADED_AT=loadedAt;
       /* v15: auto-graduate on-device quick-adds. A local addition whose identifier
          now appears in the loaded catalog has been entered in Excel - keeping the
@@ -881,10 +1076,11 @@ document.getElementById('fileInput').addEventListener('change', e=>{
       document.getElementById('catCount').textContent = items.length.toLocaleString();
       document.getElementById('catSource').textContent = 'Data_master.csv';
       document.getElementById('catAge').textContent = 'today';
-      flash('ok', 'Catalog refreshed', items.length+' items loaded from '+f.name+
+      flash(kept ? 'ok' : 'warn', kept ? 'Catalog refreshed' : 'Catalog loaded, but NOT saved on this phone', items.length+' items loaded from '+f.name+
             (pruned ? ' - '+pruned+' on-device stub(s) retired (now in the catalog)' : ''), '');
-    }catch(err){ alert('Could not read that CSV: '+err); }
+    }catch(err){ tell('Nothing was loaded', 'That file could not be used: '+(err.message||err)+'\n\nThe old data on this phone is unchanged. Check that you picked the right CSV file.'); }
   };
+  rd.onerror = ()=>notOpened(f);
   rd.readAsText(f);
   e.target.value='';
 });
@@ -910,14 +1106,15 @@ document.getElementById('binsInput').addEventListener('change', e=>{
   rd.onload = ev=>{
     try{
       const bins = parseBinsCSV(ev.target.result);
-      if(!bins.length){ alert('No bins found in that file.'); return; }
-      localStorage.setItem('scanpwa_bins', JSON.stringify({bins, loadedAt:new Date().toISOString()}));
+      if(!bins.length){ tell('Nothing was loaded', 'No bins found in that file. The old bin list is unchanged.'); return; }
+      const kept = store('scanpwa_bins', JSON.stringify({bins, loadedAt:new Date().toISOString()}), 'the bin list', 'The new list works until you close the app. After that, load bins.csv again');
       let added = 0;
       for(const b of bins) if(learnBin(b)) added++;
       renderBins(); renderCatMeta();
-      flash('ok', 'Bins loaded', bins.length+' bins ('+added+' new) — QR labels and the picker now work', '', 'box');
-    }catch(err){ alert('Could not read that CSV: '+err); }
+      flash(kept ? 'ok' : 'warn', kept ? 'Bins loaded' : 'Bins loaded, but NOT saved on this phone', bins.length+' bins ('+added+' new) — QR labels and the picker now work', '', 'box');
+    }catch(err){ tell('Nothing was loaded', 'That file could not be used: '+(err.message||err)+'\n\nThe old data on this phone is unchanged. Check that you picked the right CSV file.'); }
   };
+  rd.onerror = ()=>notOpened(f);
   rd.readAsText(f);
   e.target.value='';
 });
@@ -972,11 +1169,13 @@ document.getElementById('stockInput').addEventListener('change', e=>{
     try{
       const s = parseStockCSV(ev.target.result);
       STOCK_IDX = s.idx; STOCK_ROWS = s.n; STOCK_LOADED_AT = new Date().toISOString();
-      try{ localStorage.setItem('scanpwa_stock', JSON.stringify({idx:STOCK_IDX, n:STOCK_ROWS, loadedAt:STOCK_LOADED_AT, rows:s.rows})); }catch(e2){}
+      const kept = store('scanpwa_stock', JSON.stringify({idx:STOCK_IDX, n:STOCK_ROWS, loadedAt:STOCK_LOADED_AT, rows:s.rows}), 'the ledger stock',
+                         'It works here until you close the app, but the Stock Count page does NOT have it. Load stock.csv again');
       renderStockMeta();
-      flash('ok', 'Ledger stock loaded', STOCK_ROWS+' item-bin balances - Receive tab now warns on items the ledger already holds', '');
-    }catch(err){ alert('Could not read that CSV: '+(err.message||err)); }
+      flash(kept ? 'ok' : 'warn', kept ? 'Ledger stock loaded' : 'Ledger stock loaded, but NOT saved on this phone', STOCK_ROWS+' item-bin balances - Receive tab now warns on items the ledger already holds', '');
+    }catch(err){ tell('Nothing was loaded', 'That file could not be used: '+(err.message||err)+'\n\nThe old data on this phone is unchanged. Check that you picked the right CSV file.'); }
   };
+  rd.onerror = ()=>notOpened(f);
   rd.readAsText(f);
   e.target.value='';
 });
@@ -998,7 +1197,16 @@ function renderStockMeta(){
 renderStockMeta();
 
 function resetCatalog(){
-  localStorage.removeItem('scanpwa_catalog');
+  const none = !CATALOG.length;
+  ask(none ? 'Remove the product list?' : 'Go back to the built-in list?',
+      none ? 'This page has no built-in list. No item will scan until you load Data_master.csv again.'
+           : 'The list you loaded will be replaced by the older one inside this page.', [
+    {label:'Keep my list', kind:'eb1'},
+    {label:none ? 'Yes, remove it' : 'Yes, use the built-in list', kind:'danger', fn:resetCatalogNow}]);
+}
+function resetCatalogNow(){
+  try{ localStorage.removeItem('scanpwa_catalog'); }
+  catch(e){ tell('The list was NOT removed', 'The phone refused the change. Close the app, open it and try again.'); return; }
   ACTIVE_CATALOG = CATALOG; CATALOG_SOURCE='snapshot'; CATALOG_LOADED_AT=SNAPSHOT_DATE;
   rebuildIndex(); renderCatMeta();
   document.getElementById('catCount').textContent = ACTIVE_CATALOG.length.toLocaleString();
@@ -1018,8 +1226,26 @@ let binTarget = null;
    process (real loss: the 08-22 move batch). Saved on every mutation - every
    mutation path ends in renderTape() or updateHeader(), and updateHeader calls
    saveTape(). Cleared naturally when rows empty (saves an empty list). */
+/* v21: the tab, the bins and the box are saved WITH the lines. Before this a
+   reopened app came back as Receive / box 1 with someone else's lines on it. */
+let TAPE_READY = false;          /* no saving before the old tape has been read */
 function saveTape(){
-  try{ localStorage.setItem('scanpwa_tape', JSON.stringify({rows: rows, seq: ROWSEQ})); }catch(e){}
+  if(!TAPE_READY) return;
+  store('scanpwa_tape', JSON.stringify({rows: rows, seq: ROWSEQ,
+    state: {mode, fromBin, toBin, packBox, moveDone, at: Date.now()}}),
+    'your scanned lines', 'Export now and do not close the app');
+}
+/* What to reopen with. A tape written by v13 to v20 has no state: read the job off
+   its last line. With no lines, an old bin is only brought back for a few hours. */
+function savedState(t){
+  if(!t) return null;
+  const n = Array.isArray(t.rows) ? t.rows.length : 0, st = t.state;
+  if(st && MODES[st.mode]) return (n || Date.now()-(st.at||0) < 4*3600000) ? st : null;
+  if(!n) return null;
+  const r = t.rows[n-1];
+  const m = r.type==='Send to FBA' ? (r.box ? 'pack' : 'fba')
+          : (String(r.from||'').toLowerCase()==='receiving' ? 'receive' : 'move');
+  return {mode:m, fromBin:r.from||'', toBin:r.to||'', packBox:r.box||1, moveDone:false};
 }
 
 /* â•â• MODE CONFIG â•â• */
@@ -1041,8 +1267,9 @@ let packBox = 1;
 function promptBox(){
   const v = prompt('Packing into which box number? (1-30)', packBox);
   if(v===null) return;
-  const n = parseInt(v, 10);
-  if(!(n>=1 && n<=30)){ alert('Box must be a number from 1 to 30.'); return; }
+  /* the whole answer must be a box number: a scan that starts with a digit is not one */
+  const m = /^\s*(?:box|b)?[\s-]?(\d{1,2})\s*$/i.exec(v), n = m ? parseInt(m[1], 10) : 0;
+  if(!(n>=1 && n<=30)){ tell('The box was not changed', 'Box must be a number from 1 to 30. You are still packing into box '+packBox+'.'); return; }
   setBox(n);
 }
 function setBox(n){
@@ -1050,14 +1277,25 @@ function setBox(n){
   renderBins();
   flash('ok', 'Box '+n, 'Now packing into box '+n, '', 'box');
   hintMsg('Box '+n+' — scan the shelf bin, then the items going in');
-  vibrate([30]);
+  signal('ok');
 }
 
+/* v21: a move is "FROM bin, items, TO bin". Items wait (no To yet) and get their To
+   when that bin is scanned. moveDone = the last move is closed: the next bin scanned
+   is a new FROM. "FROM, TO, items" still works too. */
+let moveDone = false;
+function waitingRows(){ return rows.filter(r=>r.type==='Move' && !r.to); }
+const MODE_NAMES = {receive:'RECEIVE: new stock onto a shelf', fba:'PICK FBA: shelf to FBA',
+                    pack:'PACK FBA: shelf into box', move:'MOVE: shelf to shelf'};
 function setMode(m){
-  mode = m;
+  mode = m; moveDone = false;
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on', t.dataset.m===m));
   fromBin = MODES[m].fromDefault;
   toBin = (m==='fba'||m==='pack') ? fbaBin() : '';
+  /* coming back to Move with items still waiting: the next bin is their TO */
+  const w = (m==='move') ? waitingRows() : [];
+  if(w.length) fromBin = w[w.length-1].from;
+  document.body.dataset.mode = m;
   document.getElementById('boxBar').style.display = (m==='pack') ? '' : 'none';
   document.getElementById('dimBar').style.display = (m==='pack') ? '' : 'none';
   renderBins(); focusScan();
@@ -1065,6 +1303,7 @@ function setMode(m){
 }
 
 function renderBins(){
+  document.getElementById('modeBar').textContent = MODE_NAMES[mode]+(mode==='pack' ? ' '+packBox : '');
   const fv=document.getElementById('fromVal'), tv=document.getElementById('toVal');
   const fb=document.getElementById('fromBox'), tb=document.getElementById('toBox');
   fv.textContent = fromBin || 'tap to set'; fv.className='val'+(fromBin?'':' empty');
@@ -1083,8 +1322,11 @@ function renderBins(){
                                      : known+' labels known';
     document.getElementById('shipBox').className = 'binbox'+(known?' set':'');
   }
+  saveTape();
 }
 function needs(){ if(!fromBin) return 'from'; if(!toBin) return 'to'; return null; }
+/* what an ITEM scan still needs: in Move the TO bin may come after the items */
+function needsForItem(){ return (mode==='move' && fromBin) ? null : needs(); }
 
 /* â•â• SCAN HANDLING â•â• */
 const scanEl = document.getElementById('scan');
@@ -1092,6 +1334,76 @@ scanEl.addEventListener('keydown', e=>{
   if(e.key==='Enter'){ e.preventDefault(); handleScan(scanEl.value.trim()); scanEl.value=''; }
 });
 scanEl.addEventListener('click', ()=>{ scanEl.setAttribute('inputmode','text'); });
+
+/* v21: a Bluetooth scanner is a very fast keyboard that ends with Enter. Only the scan
+   field listened, so a scan made while a quantity box was open became the quantity
+   (673,419,338,028 units) and a scan with nothing focused was lost. This looks at the
+   keys of a whole entry and says which part, if any, came from a scanner.
+   keys = [{c, t, v}]: character, time in ms, value of the box before that key. */
+function scanInKeys(keys, known){
+  const n = keys.length;
+  if(n<2) return null;
+  const text = i => keys.slice(i).map(k=>k.c).join('').trim();
+  const avg = i => n-1>i ? (keys[n-1].t-keys[i].t)/(n-1-i) : 0;
+  const starts = [0];
+  let big = 0, bigAt = 0;
+  for(let i=1;i<n;i++){
+    const g = keys[i].t-keys[i-1].t;
+    if(g>=150) starts.push(i);
+    if(g>=400 && g>=big){ big = g; bigAt = i; }
+  }
+  for(const i of starts){
+    const c = text(i), digits = /^\d+$/.test(c);
+    if(c.length < (digits?4:2)) continue;             /* 1 to 3 digits are a quantity */
+    if(avg(i) <= (c.length<6?60:120) && known(c)) return {code:c, start:i};
+  }
+  const c = text(bigAt);
+  if(avg(bigAt)<=120 && c.length >= (/^\d+$/.test(c)?8:4)) return {code:c, start:bigAt};
+  return null;
+}
+const isKnownCode = c => LOCSET.has(c.toLowerCase()) || !!lookup(c);
+let KEYS = [], KEYS_IN = null;
+function onPageKey(e){
+  if(askKey(e)) return;
+  if(e.ctrlKey || e.metaKey || e.altKey || !e.key) return;
+  const t = e.target;
+  const field = (t && t.closest) ? t.closest('input,textarea') : null;
+  /* the scan field has its own handler; the add-item fields may be scanned INTO */
+  if(field===scanEl || (field && /^ni/.test(field.id||''))){ KEYS = []; return; }
+  const now = Date.now();
+  if(field!==KEYS_IN){ KEYS = []; KEYS_IN = field; }
+  if(e.key.length===1){
+    if(!field && KEYS.length && now-KEYS[KEYS.length-1].t>1000) KEYS = [];
+    /* a space inside a bin name must not press the button that has focus */
+    if(!field && KEYS.length && e.key===' ') e.preventDefault();
+    KEYS.push({c:e.key, t:now, v:field ? field.value : ''});
+    return;
+  }
+  if(e.key==='Backspace'){ KEYS = []; return; }
+  if(e.key!=='Enter') return;
+  const keys = KEYS; KEYS = [];
+  if(!field){
+    const code = keys.map(k=>k.c).join('').trim();
+    if(code.length<2) return;
+    e.preventDefault(); e.stopPropagation();
+    handleScan(code);
+    return;
+  }
+  const hit = scanInKeys(keys, isKnownCode);
+  if(field.id==='binSearch'){
+    const name = hit ? hit.code : field.value.trim();
+    const bin = LOCATIONS.find(l=>l.toLowerCase()===name.toLowerCase());
+    if(bin){ e.preventDefault(); e.stopPropagation(); pickBin(bin); signal('ok'); return; }
+    if(!hit || !lookup(hit.code)) return;
+  }
+  if(!hit) return;
+  e.preventDefault(); e.stopPropagation();
+  if(field.classList.contains('q')){ scanFromQty(field, hit.code, hit.start>0 ? keys[hit.start].v : null); return; }
+  field.value = keys[hit.start].v;
+  if(field.id==='binSearch') renderBinList(field.value);
+  handleScan(hit.code);
+}
+document.addEventListener('keydown', onPageKey, true);
 
 function focusScan(){
   /* Never steal focus while any sheet is open — the invisible inputmode="none"
@@ -1108,6 +1420,7 @@ document.addEventListener('touchend', e=>{
 
 function handleScan(code){
   if(!code) return;
+  if(askOpen()){ askRefuse(code); return; }
   /* "BOX3" / "B3" switches the packing box without touching the phone — print
      these as labels and stick one on each box, same trick as the bin QR labels. */
   if(mode==='pack'){
@@ -1122,9 +1435,14 @@ function handleScan(code){
     assignBin(exact);
     return;
   }
-  const p = IDX[code] || IDX[code.toUpperCase()];
+  const p = lookup(code);
   if(!p){
-    vibrate([80,60,80]);
+    signal('err');
+    /* one unknown item at a time: a second one would wipe the first one's fields */
+    if(document.querySelector('#newItemSheet.open')){
+      toast('err', 'NOT recorded: '+code+'. Finish the new item on screen first, then scan it again.');
+      return;
+    }
     /* An unrecognised FBA label isn't a new product — it's a known product whose
        label we haven't met yet. Link it once and it's known forever, instead of
        being dumped into the New SKUs queue where it doesn't belong. */
@@ -1132,24 +1450,59 @@ function handleScan(code){
     /* Might be a bin label this device hasn't met yet — ask rather than assume,
        because guessing wrong either loses a scan or pollutes the New SKUs queue. */
     if(looksLikeBin(code)){
-      if(confirm('"'+code+'" is not in the catalogue.\n\nIs it a BIN label?\n\n'+
-                 'OK = it is a bin (remember it on this phone)\n'+
-                 'Cancel = it is a new item')){
-        learnBin(code);
-        assignBin(code);
-        return;
-      }
+      askNewBin(code);
+      return;
     }
     openAddItem(code);
     return;
   }
-  const need = needs();
+  const need = needsForItem();
   if(need){
-    flash('warn', p.n, 'Set the '+need.toUpperCase()+' bin first — scan its QR label', '');
-    vibrate([60]);
+    flash('err', p.n, 'NOT recorded. Set the '+need.toUpperCase()+' bin first — scan its QR label', '');
+    signal('err');
     return;
   }
-  addItem(p, code);
+  chooseItem(code, p, q=>addItem(q, code));
+}
+
+function askNewBin(code){
+  ask('Is this a bin label?', '"'+code+'" is not a product or a bin on this phone.', [
+    {label:'Skip this scan', kind:'eb1', fn:()=>{ flash('warn', code, 'Skipped. Nothing was recorded', ''); }},
+    {label:'Yes, it is a bin label', sub:'It is remembered on this phone', fn:()=>{ learnBin(code); assignBin(code); }},
+    {label:'No, it is a new item', fn:()=>openAddItem(code)}]);
+}
+
+/* v22: ONE BARCODE, SEVERAL ITEMS. Ask which one it is. The list holds only items the
+   workbook can tell apart (exportKeyFor gives each its own identifier); two rows Excel
+   cannot tell apart are one choice. "Not sure" is the old rule: the first row, the one
+   Excel books for that barcode. */
+let LAST_PICK = new Map();          /* barcode -> the item picked last time */
+function itemsFor(code){
+  const forms = codeForms(code), out = [];
+  const label = isFnsku(code) && FNSKU_MAP[code.trim().toUpperCase()];
+  if(label) forms.push(label);
+  for(const f of forms) for(const p of ROWS_BY[f]||[])
+    if(!out.includes(p) && WB_IDX[String(exportKeyFor(p)||p.a).trim().toUpperCase()]===p) out.push(p);
+  return out;
+}
+/* first = what lookup() found. go(item) records it, skip() = nothing was recorded */
+function chooseItem(code, first, go, skip){
+  const list = itemsFor(code);
+  if(list.length<2){ go(first); return; }
+  const ledger = p => (p.r && (STOCK_IDX[p.r]||STOCK_IDX[p.r.toUpperCase()])) || [];
+  const here = p => fromBin && ledger(p).some(s=>sameBin(s.b, fromBin)) ? 1 : 0;
+  const id = codeForms(code)[0], last = LAST_PICK.get(id);
+  signal('err');                    /* not recorded until somebody picks */
+  ask('Which item is it?', 'Barcode '+code+' belongs to '+list.length+' items. Not recorded yet: tap the one in your hand.',
+    [...list.map((p,i)=>({p, i})).sort((x,y)=>here(y.p)-here(x.p) || x.i-y.i).map(({p})=>({
+      label:p.n||'(no name)',
+      sub:[p.r && 'Ref '+p.r, p.a && 'ASIN '+p.a,
+           ledger(p).length ? 'ledger: '+ledger(p).slice(0,3).map(s=>s.b+' x'+s.q).join(', ')+(ledger(p).length>3?' ...':'') : '',
+           p===last && 'picked last time'].filter(Boolean).join(' \u00b7 '),
+      fn:()=>{ LAST_PICK.set(id, p); go(p); }})),
+     {label:'Not sure: use the first one', sub:(first.n||'(no name)')+' (Excel books this one for the barcode)', fn:()=>go(first)},
+     {label:'Do not record this scan', kind:'danger', fn:()=>{
+       flash('warn', first.n, 'Not recorded: no item was picked', ''); signal('err'); if(skip) skip(); }}]);
 }
 
 /* Teach the app one FBA label. Ask for anything that already identifies the item —
@@ -1159,7 +1512,7 @@ const LINK_WINDOW_MS = 5 * 60 * 1000;   // "the item I just scanned", generously
 function bindFnsku(fnsku, p){
   if(!p.a){
     flash('err', p.n, 'That item has no ASIN in the catalog — add one first', '');
-    vibrate([90,60,90]);
+    signal('err');
     return false;
   }
   learnFnsku(fnsku, p.a);
@@ -1170,7 +1523,7 @@ function bindFnsku(fnsku, p){
   for(const r of rows) if(!r.fnsku && (r.asin||'').toUpperCase()===a) r.fnsku = fnsku;
   renderTape();
   flash('ok', p.n, 'FBA label '+fnsku+' linked — it will scan from now on', '');
-  vibrate([30]);
+  signal('ok');
   return true;
 }
 
@@ -1179,35 +1532,75 @@ function linkFnsku(fnsku){
      this label belongs to. One confirmation beats typing a code into a dialog. */
   if(lastScanned && Date.now()-lastScanned.at < LINK_WINDOW_MS){
     const p = lastScanned.p;
-    if(confirm('New FBA label\n'+fnsku+'\n\nLink it to the item you just scanned?\n\n'+
-               p.n+'\n\nOK = yes, link it\nCancel = choose a different item')){
-      bindFnsku(fnsku, p);
-      return;
-    }
+    ask('Link this new FBA label?', fnsku+'\n\nLink it to the item you just scanned?\n\n'+p.n, [
+      {label:'Do not link it now', kind:'eb1'},
+      {label:'Yes, link it to this item', fn:()=>bindFnsku(fnsku, p)},
+      {label:'Choose a different item', fn:()=>linkByCode(fnsku)}]);
+    return;
   }
+  linkByCode(fnsku);
+}
+function linkByCode(fnsku){
   const ans = prompt('New FBA label '+fnsku+'\n\nWhich item is this? Scan or type its '+
                      'UPC, set number, or ASIN:', '');
   if(ans===null) return;
   const code = ans.trim();
   if(!code) return;
-  const p = IDX[code] || IDX[code.toUpperCase()];
+  const p = lookup(code);
   if(!p){
     flash('err', fnsku, 'That code is not in the catalog either — nothing linked', '');
-    vibrate([90,60,90]);
+    signal('err');
     return;
   }
-  bindFnsku(fnsku, p);
+  chooseItem(code, p, q=>bindFnsku(fnsku, q));
 }
 
+const sameBin = (a,b) => String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
+function setFromBin(name){
+  fromBin = name; moveDone = false;
+  hintMsg(mode==='move' ? 'FROM set — scan items, then scan TO bin when done'
+                        : 'Source: '+name+' — scan items');
+  renderBins(); flash('ok', name, 'FROM bin set', '', 'box'); signal('ok');
+  return true;
+}
+function setToBin(name){
+  if(mode!=='move'){
+    toBin = name; hintMsg('Destination: '+name+' — scan items');
+    renderBins(); flash('ok', name, 'TO bin set', '', 'box'); signal('ok');
+    return true;
+  }
+  const w = waitingRows();
+  if((fromBin && sameBin(name, fromBin)) || w.some(r=>sameBin(r.from, name))){
+    flash('err', name, 'That is the FROM bin. Scan the bin the items go TO', '');
+    signal('err');
+    return false;
+  }
+  if(!w.length){
+    const was = toBin;
+    toBin = name; moveDone = false;
+    hintMsg(was && !sameBin(was, name) ? 'TO changed to '+name
+                                       : 'TO set — items will move '+(fromBin||'?')+' → '+toBin);
+    renderBins(); flash('ok', name, 'TO bin set', '', 'box'); signal('ok');
+    return true;
+  }
+  /* the waiting items get their TO; one that matches an existing line joins it */
+  const units = w.reduce((n,r)=>n+r.qty, 0);
+  for(const r of w){
+    const twin = rows.find(x=>x!==r && x.key===r.key && x.type===r.type && x.box===r.box &&
+                              sameBin(x.from, r.from) && sameBin(x.to, name));
+    if(twin){ twin.qty += r.qty; rows.splice(rows.indexOf(r), 1); }
+    else r.to = name;
+  }
+  const from = fromBin || w[w.length-1].from;
+  fromBin = from; toBin = ''; moveDone = true;
+  hintMsg('Done: '+units+' unit(s) → '+name+'. Next: a new FROM bin, or more items from '+from);
+  renderBins(); renderTape();
+  flash('ok', from+' → '+name, 'Move recorded', units); signal('ok');
+  return true;
+}
 function assignBin(name){
-  const cfg = MODES[mode];
-  if(mode==='move'){
-    if(!fromBin){ fromBin=name; hintMsg('FROM set — scan items, then scan TO bin when done'); }
-    else if(!toBin){ toBin=name; hintMsg('TO set — items will move '+fromBin+' → '+toBin); }
-    else { toBin=name; hintMsg('TO changed to '+name); }
-  } else if(cfg.scanSets==='to'){ toBin=name; hintMsg('Destination: '+name+' — scan items'); }
-  else { fromBin=name; hintMsg('Source: '+name+' — scan items'); }
-  renderBins(); flash('ok', name, 'Bin set', '', 'box'); vibrate([30]);
+  if(mode==='move') return (!fromBin || moveDone) ? setFromBin(name) : setToBin(name);
+  return MODES[mode].scanSets==='to' ? setToBin(name) : setFromBin(name);
 }
 
 /* Input Item on export must be UPC or set#/Ref (per the Cowork spec) — ASIN is
@@ -1231,17 +1624,21 @@ let lastScanned = null;
    persisted: next session should ask again. */
 const STOCK_OK = new Set();
 
-function addItem(p, code){
+/* Returns the line, or undefined when a question must be answered first; then after(line)
+   runs once it is answered, with null when the item was not recorded. */
+function addItem(p, code, after){
   lastScanned = {p, at: Date.now()};
-  const key = p.u||p.r||p.a;
-  const exportKey = p.u||p.r||'';
+  const exportKey = exportKeyFor(p);
+  const key = exportKey||p.a;
   const asinOnly = !p.u && !p.r && !!p.a;
   /* in pack mode the box is part of a line's identity — the same SKU pulled from
      the same bin into two different boxes is two lines, which is exactly the
      split Amazon's upload needs */
   const box = (mode==='pack') ? packBox : 0;
-  const ship = (mode==='pack') ? shipFor(p) : null;
-  const ex = rows.find(r=>r.key===key && r.from===fromBin && r.to===toBin && r.box===box);
+  const ship = (mode==='pack') ? shipFor(p, code) : null;
+  /* v21: the type is part of the line too, or a Pick joined a Move with the same bins */
+  const ex = rows.find(r=>r.key===key && r.from===fromBin && r.to===toBin && r.box===box &&
+                          r.type===MODES[mode].type);
   if(ex){ ex.qty++; }
   else {
     /* v13 Receive-tab move guard: the ledger already holds this item somewhere.
@@ -1253,34 +1650,39 @@ function addItem(p, code){
       const held = stockFor(p);
       if(held){
         const where2 = held.slice(0,6).map(s=>'  '+s.b+'  x'+s.q).join('\n')+(held.length>6?'\n  ...':'');
-        if(confirm('LEDGER ALREADY HOLDS THIS ITEM\n\n'+p.n+'\n'+where2+'\n\n'+
-                   'OK = receiving NEW stock (record it)\n'+
-                   'Cancel = I am MOVING it - line NOT recorded; use the Move tab')){
-          STOCK_OK.add(key);
-        } else {
-          flash('warn', p.n, 'Not recorded - switch to the Move tab to move existing stock', '');
-          vibrate([60,40,60]);
-          return null;
-        }
+        signal('err');              /* not recorded until somebody answers */
+        ask('Is this NEW stock?', p.n+'\n\nThe ledger already holds this item:\n'+where2, [
+          {label:'No, I am moving it', sub:'Not recorded here. Use the Move tab', kind:'eb1', fn:()=>{
+            flash('warn', p.n, 'Not recorded - switch to the Move tab to move existing stock', '');
+            signal('err');
+            if(after) after(null);
+          }},
+          {label:'Yes, new stock: record it', fn:()=>{
+            STOCK_OK.add(key);
+            const row = addItem(p, code);
+            if(after) after(row);
+          }}]);
+        return undefined;
       }
     }
     rows.push({id:++ROWSEQ, key, name:p.n, upc:exportKey, asin:p.a||'',
                fnsku:(ship&&ship.f)||fnskuFor(p, code), qty:1,
                from:fromBin, to:toBin, box, type:MODES[mode].type, asinOnly});
   }
+  if(mode==='move') moveDone = false;
   const row = ex || rows[rows.length-1];
-  const where = (mode==='pack') ? ((fromBin||'—')+' → Box '+box) : ((fromBin||'—')+' → '+(toBin||'—'));
+  const where = (mode==='pack') ? ((fromBin||'—')+' → Box '+box) : ((fromBin||'—')+' → '+(toBin||(mode==='move'?'scan the TO bin when done':'—')));
   if(mode==='pack' && SHIPMENT.length && !ship){
     /* scanned something this shipment doesn't contain — better to hear it now than
        from build_shipment.py after the box is taped shut */
     flash('err', p.n, 'NOT IN THIS SHIPMENT — check the item or the pack group', row.qty);
-    vibrate([90,60,90]); renderTape(); return row;
+    signal('warn'); renderTape(); return row;
   }
   if(ship){
     const done = packedFor(ship);
     if(done > ship.e){
       flash('err', p.n, 'OVER-PACKED: '+done+' of '+ship.e+' expected', row.qty);
-      vibrate([90,60,90]); renderTape(); return row;
+      signal('warn'); renderTape(); return row;
     }
     /* Wrong-shelf check: the pick list says where this SKU lives. Picking it from
        somewhere else usually means the wrong item is in your hand, or the bin
@@ -1288,15 +1690,15 @@ function addItem(p, code){
     if(!binMatches(ship.b, fromBin)){
       flash('warn', p.n, 'Expected in '+ship.b+', picked from '+(fromBin||'—')+
             '  ·  '+done+'/'+ship.e, row.qty);
-      vibrate([60,40,60]); renderTape(); return row;
+      signal('warn'); renderTape(); return row;
     }
     const left = ship.e - done;
     flash('ok', p.n, where+'  ·  '+done+'/'+ship.e+(left===0?'  ✓ complete':''), row.qty);
-    vibrate([25]); renderTape(); return row;
+    signal('ok'); renderTape(); return row;
   }
   if(asinOnly) flash('warn', p.n, 'No UPC/Ref# — only an ASIN. Verify manually before import.', row.qty);
   else flash('ok', p.n, where, row.qty);
-  vibrate([25]); renderTape();
+  signal(asinOnly?'warn':'ok'); renderTape();
   return row;
 }
 
@@ -1308,10 +1710,69 @@ function flash(kind, name, sub, qty){
   f.innerHTML = '<div class="ficon">'+icon+'</div><div class="fbody">'+
     '<div class="fname">'+esc(name)+'</div><div class="fsub">'+esc(sub)+'</div></div>'+
     (qty!==''?'<div class="fqty">&#215;'+qty+'</div>':'');
+  /* the bar is covered while a sheet is open; the camera has its own status line */
+  if(document.querySelector('.sheet.open:not(#camSheet)')) toast(kind, name+' — '+sub);
 }
-function esc(s){return (s+'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+let toastTimer = 0;
+function toast(kind, msg){
+  const t = document.getElementById('toast');
+  t.className = 'show '+kind; t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>{ t.className = ''; }, kind==='ok' ? 1600 : 4500);
+}
+function esc(s){return (s+'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function hintMsg(t){ document.getElementById('hint').textContent = t; }
 function vibrate(p){ if(navigator.vibrate) navigator.vibrate(p); }
+
+/* v21: what the ear hears. ok = one short high beep: recorded. err = two long low
+   ones: NOT recorded. warn = high then low: recorded, but look at the screen.
+   Needed because an iPhone gives a web page no vibration. The setting is shared with
+   the Stock Count page. */
+const TONES = {ok:[[1040,0,.07]], warn:[[1040,0,.07],[440,.11,.16]], err:[[240,0,.2],[240,.27,.24]]};
+const BUZZ = {ok:[25], warn:[60,40,60], err:[90,60,90]};
+let actx = null, soundOn = true;
+try{ soundOn = localStorage.getItem('scanpwa_sound')!=='off'; }catch(e){}
+function audioReady(){
+  try{
+    if(!actx){
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if(!AC) return null;
+      actx = new AC();
+    }
+    if(actx.state && actx.state!=='running' && actx.resume){
+      const p = actx.resume(); if(p && p.catch) p.catch(()=>{});
+    }
+    return actx;
+  }catch(e){ return null; }
+}
+function signal(kind){
+  vibrate(BUZZ[kind]);
+  if(!soundOn) return;
+  const ac = audioReady(); if(!ac) return;
+  try{
+    for(const [hz, at, len] of TONES[kind]){
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = hz; g.gain.value = 0.12;
+      o.connect(g); g.connect(ac.destination);
+      o.start(ac.currentTime+at); o.stop(ac.currentTime+at+len);
+    }
+  }catch(e){}
+}
+/* a phone only lets a page make sound after a touch, so wake the sound on touches */
+for(const ev of ['touchend','click']) document.addEventListener(ev, ()=>{ if(soundOn) audioReady(); }, true);
+function renderSound(){
+  const b = document.getElementById('btnSound');
+  b.innerHTML = soundOn ? ICONS.sound : ICONS.mute;
+  b.title = soundOn ? 'Sound is on' : 'Sound is off';
+}
+document.getElementById('btnSound').onclick = ()=>{
+  soundOn = !soundOn;
+  let kept = true;
+  try{ localStorage.setItem('scanpwa_sound', soundOn ? 'on' : 'off'); }catch(e){ kept = false; }
+  renderSound(); hintMsg(soundOn ? 'Sound on' : 'Sound off'); signal('ok');
+  if(!kept) toast('warn', 'The sound setting was NOT saved on this phone. It lasts until you close the app; then set it again.');
+};
+renderSound();
 
 function renderTape(){
   const tape = document.getElementById('tape');
@@ -1319,10 +1780,11 @@ function renderTape(){
     tape.innerHTML = '<div class="tapempty">'+ICONS.empty+'Scan a bin label to set the location,<br>then start scanning item UPCs.</div>';
   } else {
     tape.innerHTML = rows.map(r=>
-      '<div class="row'+(r.asinOnly?' flagged':'')+'" data-id="'+r.id+'">'+
+      '<div class="row'+(r.asinOnly||!r.to?' flagged':'')+'" data-id="'+r.id+'">'+
         '<div class="info"><div class="rn">'+(r.asinOnly?'<span class="flag">'+ICONS.warn+'</span>':'')+esc(r.name)+'</div>'+
         '<div class="rm">'+esc(r.type)+' &#183; '+esc(r.from)+' &#8594; '+
-          (r.box ? 'Box '+r.box : esc(r.to))+'</div></div>'+
+          (r.box ? 'Box '+r.box : (r.to ? esc(r.to) : '<b>TO bin?</b>'))+
+          (r.exp ? ' &#183; '+(pend(r) ? r.exp+' saved' : 'saved') : '')+'</div></div>'+
         '<div class="rq"><button data-act="dec" data-id="'+r.id+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 12h14"/></svg></button>'+
         '<input class="q" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-id="'+r.id+'" value="'+r.qty+'">'+
         '<button data-act="inc" data-id="'+r.id+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>'+
@@ -1335,16 +1797,20 @@ function updateHeader(){
   const units = rows.reduce((s,r)=>s+r.qty,0);
   document.getElementById('counts').textContent = rows.length+' items · '+units+' units';
   const be = document.getElementById('btnExport');
-  be.disabled = !rows.length && !NEW_SKUS.length;
-  be.innerHTML = ICONS.export+(rows.length?'Export CSV ('+units+')':(NEW_SKUS.length?'Export New SKUs ('+NEW_SKUS.length+')':'Export CSV (0)'));
+  be.disabled = !rows.length && !NEW_SKUS.length && !BATCHES.length;
+  const left = pendingUnits();
+  be.innerHTML = ICONS.export+(rows.length?(left?'Export CSV ('+left+')':'All saved'):(NEW_SKUS.length?'Export New SKUs ('+NEW_SKUS.length+')':'Export CSV (0)'));
   document.getElementById('btnClearAll').disabled = !rows.length;
   saveTape();
 }
 document.getElementById('btnClearAll').innerHTML = ICONS.trash;
 document.getElementById('btnClearAll').onclick = ()=>{
   if(!rows.length) return;
-  if(!confirm('Clear all '+rows.length+' scanned line(s)? This does not affect items you\'ve already added to the catalog.')) return;
-  rows=[]; renderTape(); focusScan();
+  ask('Clear all scanned lines?', rows.length+' line(s) will be cleared.'+unsavedNote()+'\nItems you added to the catalog stay.', [
+    {label:'Keep the lines', kind:'eb1'},
+    {label:'Yes, clear '+rows.length+' line(s)', kind:'danger', fn:()=>{
+      rows=[]; if(mode==='move'){ toBin=''; moveDone=false; } renderBins(); renderTape(); focusScan();
+    }}]);
 };
 /* ══ ROW INTERACTIONS — all delegated on #tape, all keyed by stable row id ══
    Why this shape (a real field bug): with inline onclick + positional indexes,
@@ -1368,8 +1834,11 @@ tapeEl.addEventListener('pointerdown', e=>{
   if(idx<0) return;                         // row already gone — ignore stale tap
   const act = btn.dataset.act;
   if(act==='del'){
-    rows.splice(idx,1); renderTape(); return;
+    const cut = rows.splice(idx,1)[0];
+    if(cut.exp) flash('warn', cut.name, cut.exp+' unit(s) are already in a saved file. Correct those on the PC', '');
+    renderTape(); return;
   }
+  if(act==='dec' && savedFloor(rows[idx], rows[idx].qty-1)) return;
   rows[idx].qty += (act==='inc'?1:-1);
   if(rows[idx].qty<=0){
     const gone = rows[idx]; rows.splice(idx,1);
@@ -1391,14 +1860,47 @@ tapeEl.addEventListener('input', e=>{
   if(digits !== e.target.value) e.target.value = digits;
   const row = rowById(e.target.dataset.id);
   const n = parseInt(digits, 10);
-  if(row && !isNaN(n)){ row.qty = n; updateHeader(); }
+  if(!row) return;
+  if(!qtyEdit || qtyEdit.id!==row.id) qtyEdit = {id:row.id, was:row.qty};
+  if(n>0 && n<=MAX_QTY && n>=(row.exp||0)){ row.qty = n; updateHeader(); }
 });
+/* v21: the quantity before this edit, so a scan or a slip can be put back */
+const MAX_QTY = 9999;
+let qtyEdit = null;
+/* units already in a saved file cannot be taken back on the phone */
+function savedFloor(r, n){
+  if(n >= (r.exp||0)) return false;
+  flash('err', r.name, r.exp+' unit(s) are already in a saved file. Correct it on the PC', r.qty);
+  signal('err');
+  return true;
+}
+/* a scan landed in a quantity box: put the quantity back, then handle the scan.
+   typed = what was typed by hand before the scan, null = nothing */
+function scanFromQty(inp, code, typed){
+  const row = rowById(inp.dataset.id);
+  if(row){
+    const was = (qtyEdit && qtyEdit.id===row.id) ? qtyEdit.was : row.qty;
+    const n = parseInt(typed, 10);
+    row.qty = (typed!==null && n>0 && n<=MAX_QTY && n>=(row.exp||0)) ? n : was;
+    inp.value = row.qty;
+  }
+  qtyEdit = null;
+  inp.blur();
+  handleScan(code);
+}
 tapeEl.addEventListener('focusout', e=>{
   if(!e.target.classList.contains('q')) return;
   const idx = rows.findIndex(r=>r.id===+e.target.dataset.id);
   if(idx<0) return;                         // row deleted while its input was focused
   const n = parseInt(e.target.value, 10);
-  if(isNaN(n) || n<=0){
+  const was = (qtyEdit && qtyEdit.id===rows[idx].id) ? qtyEdit.was : rows[idx].qty;
+  qtyEdit = null;
+  if(n>MAX_QTY){
+    rows[idx].qty = was;
+    flash('err', rows[idx].name, 'That is not a quantity. Kept '+was, was); signal('err');
+  } else if(savedFloor(rows[idx], n||0)){
+    rows[idx].qty = Math.max(was, rows[idx].exp);
+  } else if(isNaN(n) || n<=0){
     const gone = rows[idx];
     rows.splice(idx,1);
     flash('warn', gone.name, 'Removed from session', '');
@@ -1413,10 +1915,23 @@ tapeEl.addEventListener('focusout', e=>{
   renderTape();
 });
 tapeEl.addEventListener('keydown', e=>{
-  if(e.target.classList.contains('q') && e.key==='Enter'){ e.preventDefault(); e.target.blur(); }
+  if(!e.target.classList.contains('q') || e.key!=='Enter') return;
+  e.preventDefault();
+  /* safety net for a slow scanner: 8 digits or more is a barcode, never a quantity */
+  const v = String(e.target.value).replace(/[^0-9]/g,'');
+  if(v.length>=8){
+    const old = String(qtyEdit ? qtyEdit.was : '');
+    const cut = (old && v.startsWith(old)) ? v.slice(old.length) : '';
+    scanFromQty(e.target, (!lookup(v) && cut && lookup(cut)) ? cut : v, null);
+    return;
+  }
+  e.target.blur();
 });
 tapeEl.addEventListener('focusin', e=>{
-  if(e.target.classList.contains('q')) e.target.select();
+  if(!e.target.classList.contains('q')) return;
+  const row = rowById(e.target.dataset.id);
+  if(row) qtyEdit = {id:row.id, was:row.qty};
+  e.target.select();
 });
 
 /* â•â• BIN PICKER â•â• */
@@ -1434,20 +1949,36 @@ document.getElementById('binSearch').addEventListener('input', e=>renderBinList(
 function renderBinList(q){
   const list = LOCATIONS.filter(l=>l.toLowerCase().includes(q.toLowerCase()));
   document.getElementById('binList').innerHTML =
-    list.map(l=>'<div class="binopt" onclick="pickBin(\''+l.replace(/'/g,"\\'")+'\')">'+esc(l)+'</div>').join('');
+    list.map(l=>'<div class="binopt" data-bin="'+esc(l)+'">'+esc(l)+'</div>').join('');
 }
+/* v22: a bin name can come from any scanned QR code, so it is data here, never code */
+document.getElementById('binList').addEventListener('click', e=>{
+  const el = e.target.closest('[data-bin]');
+  if(el) pickBin(el.dataset.bin);
+});
 function pickBin(name){
-  if(binTarget==='from') fromBin=name; else toBin=name;
-  renderBins(); closeBin();
+  closeBin();
+  if(binTarget==='from') setFromBin(name); else setToBin(name);
 }
 
 /* ══ CAMERA — continuous scan, per-box aiming, in-camera feedback ══
    - Stays open and keeps reading (bulk scanning) until you tap Done.
    - camBinTarget (one-shot 'from'|'to') aims the NEXT bin scan at that box,
      then reverts to mode routing so you can keep scanning items after.
-   - Debounce: same code held in view is ignored for 1.5s, plus a 500ms
-     cooldown between distinct reads so one barcode doesn't fire repeatedly. */
-let scanner=null, camBinTarget=null, camLast='', camLastT=0, camLastRowId=null;
+   - v21: a code counts ONCE while it stays in view. Every sighting renews its
+     lockout, so it must be out of view for CAM_AWAY_MS before it counts again (the
+     old timer ran out while the item was still there: 4 units in 5 seconds). Kept
+     per code, so two barcodes in one picture cannot take turns. Plus a 500ms
+     cooldown between distinct reads. */
+const CAM_AWAY_MS = 1500;
+let scanner=null, camBinTarget=null, camSeen=new Map(), camLastT=0, camLastRowId=null, camHitTimer=0;
+function camHit(good){
+  const h=document.getElementById('camHit');
+  h.textContent = good ? '\u2713 SCANNED' : 'NOT RECORDED';
+  h.className = good ? 'show' : 'show bad';
+  clearTimeout(camHitTimer);
+  camHitTimer = setTimeout(()=>{ h.className=''; }, 700);
+}
 function camStatus(kind, msg){
   const el=document.getElementById('camStatus');
   el.className=kind||''; el.textContent=msg;
@@ -1474,6 +2005,7 @@ document.getElementById('camStatus').addEventListener('pointerdown', e=>{
   e.preventDefault(); e.stopPropagation();
   const idx=rows.findIndex(r=>r.id===+btn.dataset.id);
   if(idx<0) return;                              // row already deleted — stale tap
+  if(btn.dataset.cact==='dec' && savedFloor(rows[idx], rows[idx].qty-1)) return;
   rows[idx].qty += (btn.dataset.cact==='inc'?1:-1);
   if(rows[idx].qty<=0){
     const gone=rows.splice(idx,1)[0];
@@ -1487,12 +2019,18 @@ document.getElementById('camStatus').addEventListener('pointerdown', e=>{
 });
 function openCamera(binT){
   camBinTarget = binT || null;
-  camLast=''; camLastT=0;
+  camSeen=new Map(); camLastT=0;
   document.getElementById('camTitle').textContent =
     camBinTarget ? ('Scan the '+camBinTarget.toUpperCase()+' bin') : 'Camera scan';
   camStatus('', camBinTarget ? ('Aim at the '+camBinTarget.toUpperCase()+' bin QR label')
-                             : 'Point at a bin QR or an item barcode — keep scanning, tap Done when finished');
+                             : 'Point at a bin QR or an item barcode. Each one counts once. For one more of the same, move it away for 2 seconds or tap +');
   document.getElementById('camSheet').classList.add('open');
+  if(typeof Html5Qrcode==='undefined'){
+    document.getElementById('reader').innerHTML =
+      '<div style="color:var(--amber);padding:26px 18px;font-size:13px;line-height:1.6">'+
+      'The camera reader did not load. Close the app and open it again with a connection, or use a Bluetooth scanner.</div>';
+    return;
+  }
   scanner = new Html5Qrcode('reader');
   scanner.start({facingMode:'environment'},
     {fps:10, qrbox:{width:250,height:180}},
@@ -1508,52 +2046,61 @@ function openCamera(binT){
 }
 function camDecode(code){
   if(!code) return;
-  const now=Date.now();
-  if(code===camLast && now-camLastT<1500) return;   // same code still in frame
-  if(now-camLastT<500) return;                        // cooldown between reads
-  camLast=code; camLastT=now;
+  const now=Date.now(), id=code.toUpperCase();
+  const seen=camSeen.get(id);
+  if(seen!==undefined && now-seen<CAM_AWAY_MS){ camSeen.set(id, now); return; }   /* still in view */
+  if(now-camLastT<500) return;                                                   /* cooldown between reads */
+  camSeen.set(id, now); camLastT=now;
+  if(askOpen()){ askRefuse(code); return; }
+  camRead(code);
+  /* a question may have been open for a while with the item still in view */
+  camSeen.set(id, Date.now()); camLastT=Date.now();
+}
+function camRead(code){
 
   /* bin? */
   if(LOCSET.has(code.toLowerCase())){
     const exact = LOCATIONS.find(l=>l.toLowerCase()===code.toLowerCase());
     if(camBinTarget){
-      if(camBinTarget==='from') fromBin=exact; else toBin=exact;
+      const good = camBinTarget==='from' ? setFromBin(exact) : setToBin(exact);
+      camHit(good);
+      if(!good){ camStatus('warn', 'That is the FROM bin. Aim at the TO bin'); return; }
       const which=camBinTarget.toUpperCase(); camBinTarget=null;
-      renderBins(); vibrate([30]);
       document.getElementById('camTitle').textContent='Camera scan';
       camStatus('ok', '✓ '+which+' set: '+exact+'  —  now scan items');
     } else {
-      assignBin(exact);
-      camStatus('ok', '✓ Bin set: '+exact+'  —  now scan items');
+      const good = assignBin(exact);
+      camHit(good);
+      if(good) camStatus('ok', '✓ Bin set: '+exact+(mode==='move' ? '  —  '+document.getElementById('hint').textContent : '  —  now scan items'));
+      else camStatus('warn', 'That is the FROM bin. Aim at the TO bin');
     }
     return;
   }
   /* item */
-  const p = IDX[code] || IDX[code.toUpperCase()];
+  const p = lookup(code);
   if(!p){
     /* unknown code while camera-scanning: close the camera first — a prompt or the
        add-item sheet can't stack on the live view. Tap Camera again to resume. */
-    vibrate([80,60,80]);
+    signal('err');
     stopCam();
     if(isFnsku(code)){ linkFnsku(code.toUpperCase()); return; }
     if(looksLikeBin(code)){
-      if(confirm('"'+code+'" is not in the catalogue.\n\nIs it a BIN label?\n\n'+
-                 'OK = it is a bin (remember it on this phone)\n'+
-                 'Cancel = it is a new item')){
-        learnBin(code);
-        assignBin(code);
-        return;
-      }
+      askNewBin(code);
+      return;
     }
     openAddItem(code);
     return;
   }
-  const need = needs();
-  if(need){ vibrate([60]); camStatus('warn', '⚠ Set the '+need.toUpperCase()+' bin first'); return; }
-  const row = addItem(p, code);
-  if(!row){ camStatus('warn', 'Not recorded - use the Move tab to move existing stock'); return; }
-  camLastRowId = row.id;
-  camStatusRow(row);
+  const need = needsForItem();
+  if(need){ signal('err'); camHit(false); camStatus('warn', '⚠ Set the '+need.toUpperCase()+' bin first'); return; }
+  const show = row=>{
+    camHit(!!row);
+    if(!row){ camStatus('warn', 'Not recorded - use the Move tab to move existing stock'); return; }
+    camLastRowId = row.id;
+    camStatusRow(row);
+  };
+  chooseItem(code, p, q=>{ const row = addItem(q, code, show); if(row!==undefined) show(row); },
+             ()=>{ camHit(false); camStatus('warn', 'Not recorded: no item was picked'); });
 }
 function stopCam(){
   document.getElementById('camSheet').classList.remove('open');
@@ -1579,7 +2126,11 @@ document.querySelectorAll('.binaim').forEach(b=>b.onclick = e=>{
 const HEADERS = ["Status","ImportTarget","Input Item","Date","Trans Type","Qty",
 "From Loc","To Loc","Sold Price","Invoice/Order #","Store","Retail$","US$",
 "Refund Qty","Shipping","Total Cost with Tax","Tax","GST","PST","US Tax",
-"Notes","Rewards","Emails/Accts","PDF Reference"];
+"Notes","Rewards","Emails/Accts","PDF Reference",
+/* v21, both at the END. "Points Used" is always blank: it is the Staging sheet's own
+   25th column, so rows pasted by hand still line up. "Scan Session" is the id of the
+   saved file, on every row; the import skips a column it does not know. */
+"Points Used","Scan Session"];
 
 /* Prevent Excel/Sheets from executing a leading =,+,-,@ as a formula when this
    CSV is opened or pasted (CSV-injection hardening — mirrors the same fix
@@ -1589,8 +2140,8 @@ function csvSafe(v){
   return /^[=+\-@]/.test(s) ? "'"+s : s;
 }
 /* v18: LOCAL calendar date and time. toISOString() is UTC, so a scan exported in
-   the evening was stamped with TOMORROW's date (exported 2026-11-21 23:04 in
-   Vancouver, every row said 2026-11-22). The ledger date and the file name are both local now. */
+   the evening was stamped with TOMORROW's date. The ledger date and the file name
+   are both local now. */
 function localDate(d){
   d = d || new Date();
   const p = n => String(n).padStart(2,'0');
@@ -1619,26 +2170,66 @@ function fileStamp(d){
 const ARRIVAL_SOURCES = {receiving:'Receiving', unsorted:'Unsorted'};
 function arrivalSource(r){ return ARRIVAL_SOURCES[String(r.from||'').trim().toLowerCase()] || ''; }
 function needsArrival(r){ return !!arrivalSource(r); }
-function arrivalCount(){ return rows.filter(needsArrival).length; }
+function arrivalCount(){ return pendingRows().filter(needsArrival).length; }
 function csvLine(rec){
   return HEADERS.map(h=>{
     let v = csvSafe(rec[h]===undefined?'':rec[h]);
     return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v;
   }).join(',');
 }
-function buildCSV(){
+/* v21: a unit is written to ONE file. r.exp = units of that line already in a saved
+   file; the next file holds only what came after. Every file has its own session id. */
+function pend(r){ return Math.max(0, r.qty-(r.exp||0)); }
+function pendingRows(){ return rows.filter(r=>pend(r)>0); }
+function pendingUnits(){ return rows.reduce((n,r)=>n+pend(r), 0); }
+function unsavedNote(){ const n = pendingUnits(); return n ? ' '+n+' unit(s) are NOT in a saved file yet.' : ' All of them are in a saved file.'; }
+let BATCHES = [];                  /* the last 5 saved files, word for word */
+try{ const _b = JSON.parse(localStorage.getItem('scanpwa_batches')||'[]'); if(Array.isArray(_b)) BATCHES = _b; }catch(e){}
+function newSessionId(){
+  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', st = fileStamp().split('-');
+  let id;
+  do{
+    let x = ''; for(let i=0;i<4;i++) x += abc[Math.floor(Math.random()*abc.length)];
+    id = 'S'+st[0]+st[1]+st[2]+'-'+st[3]+st[4]+'-'+x;
+  }while(BATCHES.some(b=>b.id===id));
+  return id;
+}
+function makeBatch(){
+  const list = pendingRows();
+  if(!list.length) return null;
+  const id = newSessionId();
+  return {id, at:new Date().toISOString(), file:'scan_'+fileStamp()+'_'+id.slice(-4)+'.csv',
+          lines:list.length, units:pendingUnits(), csv:buildCSV(id), marks:list.map(r=>[r.id, pend(r)])};
+}
+function commitBatch(b){
+  for(const [rid, q] of b.marks){ const r = rows.find(x=>x.id===rid); if(r) r.exp = (r.exp||0)+q; }
+  BATCHES.unshift({id:b.id, at:b.at, file:b.file, lines:b.lines, units:b.units, csv:b.csv});
+  BATCHES.length = Math.min(BATCHES.length, 5);
+  store('scanpwa_batches', JSON.stringify(BATCHES), 'the copy of the file you just saved', 'Check that the file arrived on the PC before you clear anything');
+  renderTape();
+}
+/* an item with no TO bin would import as a move to nowhere */
+function exportBlocked(){
+  const w = waitingRows();
+  if(!w.length) return false;
+  flash('err', 'Not saved', w.length+' move line(s) have no TO bin. Open the Move tab and scan the TO bin first', '');
+  signal('err');
+  return true;
+}
+function buildCSV(id){
   const today = localDate();
   const lines = [HEADERS.join(',')];
-  for(const r of rows){
+  for(const r of pendingRows()){
+    const qty = pend(r);
     const notes = r.asinOnly ? 'Scanner batch; NO UPC/REF - matched by ASIN, verify Input Item' : 'Scanner batch';
     const src = arrivalSource(r);
     if(src){
       lines.push(csvLine({"ImportTarget":"Transaction","Input Item":r.upc,"Date":today,
-        "Trans Type":"Purchase","Qty":r.qty,"From Loc":"","To Loc":r.from,
+        "Trans Type":"Purchase","Qty":qty,"From Loc":"","To Loc":r.from,"Scan Session":id||'',
         "Notes":"Scanner batch; arrival into "+src+" for the next line"}));
     }
     lines.push(csvLine({"ImportTarget":"Transaction","Input Item":r.upc,"Date":today,
-      "Trans Type":r.type,"Qty":r.qty,"From Loc":r.from,"To Loc":r.to,
+      "Trans Type":r.type,"Qty":qty,"From Loc":r.from,"To Loc":r.to,"Scan Session":id||'',
       "Notes":notes}));
   }
   return lines.join('\r\n');
@@ -1666,7 +2257,7 @@ function buildBoxCSV(){
    in a shipment are the same carton. */
 let BOXDIMS = {};
 try{ BOXDIMS = JSON.parse(localStorage.getItem('scanpwa_boxdims')||'{}'); }catch(e){}
-function saveBoxDims(){ localStorage.setItem('scanpwa_boxdims', JSON.stringify(BOXDIMS)); }
+function saveBoxDims(){ return store('scanpwa_boxdims', JSON.stringify(BOXDIMS), 'the box weights and sizes', 'Save the box weights CSV now and do not close the app'); }
 const DIM_FIELDS = [['kg','Weight (kg)'],['w','Width (cm)'],['l','Length (cm)'],['h','Height (cm)']];
 
 function boxesUsed(){
@@ -1742,23 +2333,14 @@ function buildWeightsCSV(){
   return lines.join('\r\n');
 }
 function downloadWeightsCSV(){
-  const blob = new Blob([buildWeightsCSV()], {type:'text/csv;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'boxweights_'+fileStamp()+'.csv';
-  document.body.appendChild(a); a.click(); a.remove();
+  saveFile('boxweights_'+fileStamp()+'.csv', buildWeightsCSV());
 }
 
 function downloadBoxCSV(){
-  const blob = new Blob([buildBoxCSV()], {type:'text/csv;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'boxcontent_'+fileStamp()+'.csv';
-  document.body.appendChild(a); a.click(); a.remove();
+  saveFile('boxcontent_'+fileStamp()+'.csv', buildBoxCSV());
 }
 async function copyBoxCSV(){
-  try{ await navigator.clipboard.writeText(buildBoxCSV()); alert('Box content CSV copied.'); }
-  catch(e){ alert('Copy failed: '+e); }
+  await copyText(buildBoxCSV(), 'Box content CSV copied.');
 }
 
 /* What to type into Send to Amazon. Packing happens BEFORE the shipment exists in
@@ -1787,11 +2369,7 @@ function buildTotalsCSV(){
   return lines.join('\r\n');
 }
 function downloadTotalsCSV(){
-  const blob = new Blob([buildTotalsCSV()], {type:'text/csv;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'shipment_totals_'+fileStamp()+'.csv';
-  document.body.appendChild(a); a.click(); a.remove();
+  saveFile('shipment_totals_'+fileStamp()+'.csv', buildTotalsCSV());
 }
 
 /* â•â• SHIPMENT / FNSKU LEARNING â•â• */
@@ -1810,9 +2388,9 @@ function openShip(){
 }
 function closeShip(){ document.getElementById('shipSheet').classList.remove('open'); focusScan(); }
 function clearShipment(){
-  if(!confirm('Clear the loaded shipment? Known FBA labels are KEPT — only the '+
-              'expected-quantity checking stops.')) return;
-  SHIPMENT = []; saveShipment(); renderBins(); closeShip();
+  ask('Clear the loaded shipment?', 'Known FBA labels are kept. Only the check against the expected quantities stops.', [
+    {label:'Keep it', kind:'eb1'},
+    {label:'Yes, clear the shipment', kind:'danger', fn:()=>{ SHIPMENT = []; saveShipment(); renderBins(); closeShip(); }}]);
 }
 document.getElementById('shipInput').addEventListener('change', e=>{
   const f = e.target.files[0]; if(!f) return;
@@ -1820,15 +2398,16 @@ document.getElementById('shipInput').addEventListener('change', e=>{
   rd.onload = ev=>{
     try{
       const items = parseShipmentCSV(ev.target.result);
-      if(!items.length){ alert('No rows found in that file.'); return; }
+      if(!items.length){ tell('Nothing was loaded', 'No rows found in that file. The old data on this phone is unchanged.'); return; }
       let learned = 0;
       for(const s of items){ if(s.f && s.a && learnFnsku(s.f, s.a)) learned++; }
       saveFnskuMap();
       SHIPMENT = items; saveShipment(); rebuildIndex(); renderBins();
       flash('ok', 'Shipment loaded', items.length+' SKUs · '+learned+' new FBA label(s) learned', '');
       openShip();
-    }catch(err){ alert('Could not read that CSV: '+err); }
+    }catch(err){ tell('Nothing was loaded', 'That file could not be used: '+(err.message||err)+'\n\nThe old data on this phone is unchanged. Check that you picked the right CSV file.'); }
   };
+  rd.onerror = ()=>notOpened(f);
   rd.readAsText(f);
   e.target.value='';
 });
@@ -1846,33 +2425,45 @@ function buildNewSkuCSV(){
   return lines.join('\r\n');
 }
 function downloadNewSkuCSV(){
-  const blob = new Blob([buildNewSkuCSV()], {type:'text/csv;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'new_skus_'+fileStamp()+'.csv';
-  document.body.appendChild(a); a.click(); a.remove();
+  saveFile('new_skus_'+fileStamp()+'.csv', buildNewSkuCSV());
 }
 async function copyNewSkuCSV(){
-  try{ await navigator.clipboard.writeText(buildNewSkuCSV()); alert('New_SKUs CSV copied. Paste into the New_SKUs sheet, review, then run AddNewSKUs.'); }
-  catch(e){ alert('Copy failed: '+e); }
+  await copyText(buildNewSkuCSV(), 'New_SKUs CSV copied. Paste into the New_SKUs sheet, review, then run AddNewSKUs.');
 }
 function markNewSkusDone(){
-  if(!confirm('Clear the '+NEW_SKUS.length+' pending New SKU row(s)? Only do this after you\'ve pasted '+
-    'them into the New_SKUs sheet and run AddNewSKUs.')) return;
-  NEW_SKUS = []; saveNewSkus(); renderCatMeta();
-  document.getElementById('newSkuBlock').style.display = 'none';
-  updateHeader();
+  ask('Clear the New SKU list?', NEW_SKUS.length+' row(s) will be cleared. Only do this after you pasted them into the New_SKUs sheet and ran AddNewSKUs.', [
+    {label:'Keep the list', kind:'eb1'},
+    {label:'Yes, clear '+NEW_SKUS.length+' row(s)', kind:'danger', fn:()=>{
+      NEW_SKUS = []; saveNewSkus(); renderCatMeta();
+      document.getElementById('newSkuBlock').style.display = 'none';
+      updateHeader();
+    }}]);
 }
 
-document.getElementById('btnExport').onclick = ()=>{
-  const units = rows.reduce((s,r)=>s+r.qty,0);
-  const flagged = rows.filter(r=>r.asinOnly).length;
-  document.getElementById('expSummary').innerHTML = rows.length ?
-    ('<b>'+rows.length+'</b> line(s), <b>'+units+'</b> units.<br>'+
+document.getElementById('btnExport').onclick = openExport;
+function renderBatches(){
+  document.getElementById('batchBlock').style.display = BATCHES.length ? '' : 'none';
+  document.getElementById('batchList').innerHTML = BATCHES.map(b=>
+    '<button class="eb2" data-batch="'+esc(b.id)+'">'+esc(b.id)+' &#183; '+b.units+' units &#183; save again</button>').join('');
+}
+document.getElementById('batchList').addEventListener('click', e=>{
+  const el = e.target.closest('[data-batch]'); if(!el) return;
+  const b = BATCHES.find(x=>x.id===el.dataset.batch);
+  if(b) saveFile(b.file, b.csv);
+});
+function openExport(){
+  const units = pendingUnits(), nLines = pendingRows().length, waiting = waitingRows().length;
+  const flagged = pendingRows().filter(r=>r.asinOnly).length;
+  renderBatches();
+  document.getElementById('expSummary').innerHTML = waiting ?
+    '<div class="warnbox">'+ICONS.warn+' <b>'+waiting+'</b> move line(s) have no TO bin. Close this, open the Move tab and scan the TO bin. Nothing can be saved until then.</div>'
+    : (rows.length && !nLines) ? '<b>All '+rows.length+' line(s) are already in a saved file.</b> Once it has arrived on the PC, tap Finish &amp; clear.'
+    : rows.length ?
+    ('<b>'+nLines+'</b> line(s), <b>'+units+'</b> units'+(units<rows.reduce((s,r)=>s+r.qty,0)?' new since the last saved file':'')+'.<br>'+
     'Save the CSV into <b>Staging\\</b>, then paste its rows into the Staging sheet '+
     'and run <b>ImportStaging</b>.'+
     (arrivalCount()?'<br><b>'+arrivalCount()+'</b> line(s) come out of Receiving or Unsorted. The file adds an '+
-     'arrival row above each one, so it has <b>'+(rows.length+arrivalCount())+'</b> rows and imports as it is.':'')+
+     'arrival row above each one, so it has <b>'+(nLines+arrivalCount())+'</b> rows and imports as it is.':'')+
     (flagged?'<div class="warnbox">'+ICONS.warn+' <b>'+flagged+'</b> line(s) matched by ASIN only (no UPC/Ref#) '+
      'and have a blank Input Item — ImportStaging will silently skip them. Add a UPC or set # on the '+
      'New_SKUs sheet first, or fix the Input Item cell by hand before importing.</div>':''))
@@ -1911,24 +2502,71 @@ document.getElementById('btnExport').onclick = ()=>{
       'Save/copy this separately and paste into the <b>New_SKUs</b> sheet, then run <b>AddNewSKUs</b>.';
   } else nb.style.display = 'none';
   document.getElementById('expSheet').classList.add('open');
-};
+}
 function closeExp(){ document.getElementById('expSheet').classList.remove('open'); focusScan(); }
+/* v22: false = the file could not be made, and the person has been told. ready() runs
+   when the file exists, just before the phone is asked to save it. */
+function saveFile(name, text, ready){
+  let a;
+  try{
+    const blob = new Blob([text], {type:'text/csv;charset=utf-8'});
+    a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+  }catch(e){
+    signal('err');
+    tell('The file was NOT made', name+' could not be made on this phone ('+(e.message||e)+').\n\nNothing was cleared or marked as saved. Try again. If this screen has a Copy button for it, you can also copy it and paste it on the PC.');
+    return false;
+  }
+  if(ready) ready();
+  try{ document.body.appendChild(a); a.click(); a.remove(); }
+  catch(e){
+    signal('err');
+    tell('The file may NOT be saved', name+' was made but the phone did not save it ('+(e.message||e)+').\n\nDo not clear anything. Open Export and save it again.');
+    return false;
+  }
+  return true;
+}
+async function copyText(text, done){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(e){
+    signal('err');
+    tell('Nothing was copied', 'The phone refused the copy ('+(e.message||e)+').\n\nNothing was cleared or marked as saved. Save the CSV file instead.');
+    return false;
+  }
+  if(done) tell('Copied', done);
+  return true;
+}
 function downloadCSV(){
-  const blob = new Blob([buildCSV()], {type:'text/csv;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'scan_'+fileStamp()+'.csv';
-  document.body.appendChild(a); a.click(); a.remove();
+  if(exportBlocked()) return;
+  const b = makeBatch();
+  if(!b){ flash('warn', 'Nothing new to save', 'Every line is already in a saved file. To get a file again, use the list below', ''); return; }
+  /* marked before the save: if the phone kills the page during it, the file is in the list.
+     Not marked at all when the file could not be made. */
+  saveFile(b.file, b.csv, ()=>commitBatch(b));
+  openExport();
 }
 async function copyCSV(){
-  try{ await navigator.clipboard.writeText(buildCSV()); alert('CSV copied. Paste into the Staging sheet.'); }
-  catch(e){ alert('Copy failed: '+e); }
+  if(exportBlocked()) return;
+  const b = makeBatch(), last = BATCHES[0];
+  if(!b && !last) return;
+  if(!await copyText(b ? b.csv : last.csv)) return;
+  if(b) commitBatch(b);
+  openExport();
+  tell('Copied', b ? 'CSV copied ('+b.id+'). Paste into the Staging sheet.'
+                   : 'Nothing new. Copied the last saved file again ('+last.id+'). Do not import it twice.');
 }
 function clearSession(){
-  if(rows.length && !confirm('Clear all '+rows.length+' scanned lines?')) return;
-  rows=[]; renderTape(); closeExp();
+  if(!rows.length){ clearSessionNow(); return; }
+  ask('Clear this session?', rows.length+' scanned line(s) will be cleared.'+unsavedNote(), [
+    {label:'Keep the lines', kind:'eb1'},
+    {label:'Yes, clear '+rows.length+' line(s)', kind:'danger', fn:clearSessionNow}]);
+}
+function clearSessionNow(){
+  rows=[]; closeExp();
   if(mode!=='receive'){ fromBin=MODES[mode].fromDefault; }
-  renderBins(); hintMsg(MODES[mode].label);
+  if(mode==='move'){ toBin=''; moveDone=false; }
+  renderBins(); renderTape(); hintMsg(MODES[mode].label);
 }
 
 /* â•â• PWA install / offline shell â•â• */
@@ -1937,18 +2575,32 @@ if('serviceWorker' in navigator && location.protocol.startsWith('http')){
 }
 
 /* â•â• init â•â• */
-document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>setMode(t.dataset.m));
-setMode('receive');
-/* v13: restore any unexported lines from the last session (see saveTape). */
-try{
-  const _t = JSON.parse(localStorage.getItem('scanpwa_tape')||'null');
-  if(_t && Array.isArray(_t.rows) && _t.rows.length){
-    rows = _t.rows;
-    ROWSEQ = Math.max(_t.seq||0, ...rows.map(r=>r.id||0));
-    hintMsg('Restored '+rows.length+' unexported line(s) from the last session');
-  }
-}catch(e){}
+/* tapping the tab that is already on must not wipe its bins */
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{ if(t.dataset.m!==mode) setMode(t.dataset.m); });
+let _t = null;
+try{ _t = JSON.parse(localStorage.getItem('scanpwa_tape')||'null'); }catch(e){}
+/* v13: restore any lines from the last session (see saveTape). */
+if(_t && Array.isArray(_t.rows) && _t.rows.length){
+  rows = _t.rows.filter(r=>r && typeof r==='object');
+  ROWSEQ = Math.max(+_t.seq||0, 0, ...rows.map(r=>+r.id||0));
+  for(const r of rows){ if(!r.id) r.id = ++ROWSEQ; r.qty = +r.qty||0; r.box = r.box||0; }
+}
+/* v21: ... and the job they belong to */
+const _st = savedState(_t);
+setMode(_st ? _st.mode : 'receive');
+if(_st){
+  fromBin = _st.fromBin||''; toBin = _st.toBin||'';
+  packBox = (_st.packBox>=1 && _st.packBox<=30) ? _st.packBox : 1;
+  moveDone = !!_st.moveDone;
+}
+TAPE_READY = true;
+renderBins();
 renderTape();
+if(rows.length){
+  flash('warn', 'Continuing: '+MODE_NAMES[mode]+(mode==='pack'?' '+packBox:''),
+        (fromBin||'no FROM bin')+' → '+(toBin||'no TO bin')+'. Check the tab and the bins before you scan', '');
+  hintMsg('Restored '+rows.length+' line(s), '+pendingUnits()+' unit(s) not saved to a file yet');
+}
 /* First run of the hosted shell: no embedded catalog and nothing loaded yet —
    open the catalog sheet so the one required step is unmissable. */
 if(!ACTIVE_CATALOG.length && !LOCAL_ADDITIONS.length){
